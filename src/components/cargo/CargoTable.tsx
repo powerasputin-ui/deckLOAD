@@ -142,15 +142,26 @@ export function CargoTable({
     )
   }
 
-  const textCell = (row: number, column: Column, label: string, value: string, onCommit: (v: string) => void, options: { list?: string; placeholder?: string } = {}) => (
+  const textCell = (
+    row: number,
+    column: Column,
+    label: string,
+    value: string,
+    onCommit: (v: string) => void,
+    // `className`/`title` are for the name column: the cell is an <input>, so
+    // clipping it is a matter of the field itself — a title carries the whole
+    // name when the field is too narrow to show it.
+    options: { list?: string; placeholder?: string; className?: string; title?: string } = {}
+  ) => (
     <TextField
       data-cell={cellKey(row, column)}
       label={`${label}, ${items[row].name}`}
       value={value}
       list={options.list}
       placeholder={options.placeholder}
+      title={options.title}
       onCommit={onCommit}
-      className="h-7 w-full min-w-24 px-1.5 text-xs"
+      className={options.className ?? 'h-7 w-full min-w-24 px-1.5 text-xs'}
     />
   )
 
@@ -237,7 +248,7 @@ export function CargoTable({
                     №
                   </span>
                 </th>
-                <th scope="col" className="px-1 py-1.5 text-left font-medium">Название</th>
+                <th scope="col" className="w-52 px-1 py-1.5 text-left font-medium">Название</th>
                 {platform && (
                   <th scope="col" className="w-28 px-1 py-1.5 text-left font-medium">
                     Статус
@@ -290,7 +301,12 @@ export function CargoTable({
                           <CargoNumberTile number={row + 1} className="h-7 w-7 text-xs" />
                         </span>
                       </td>
-                      <td className="px-1 py-1">{textCell(row, 'name', 'Название', it.name, (v) => updateItem(it.id, { name: v.trim() || it.name }))}</td>
+                      <td className="px-1 py-1">
+                        {textCell(row, 'name', 'Название', it.name, (v) => updateItem(it.id, { name: v.trim() || it.name }), {
+                          className: 'h-7 w-full min-w-40 px-1.5 text-xs text-ellipsis',
+                          title: it.name,
+                        })}
+                      </td>
                       {platform && (
                         <td className="px-1 py-1">
                           <PlatformStatusSelect item={it} onChange={(platformStatus) => updateItem(it.id, { platformStatus })} className="h-7 w-full" />

@@ -39,7 +39,18 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     "no-useless-escape": "off",
   },
 }, {
-  ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "coverage/**", "next-env.d.ts", "skills"]
+  ignores: [
+    "node_modules/**",
+    ".next/**",
+    "out/**",
+    "build/**",
+    "coverage/**",
+    "next-env.d.ts",
+    "skills",
+    // Nested agent worktrees are whole copies of this project: linting them
+    // reports their own (older) sources, and hides the real result.
+    ".claude/**",
+  ]
 }];
 
 export default eslintConfig;

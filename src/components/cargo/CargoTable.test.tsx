@@ -29,4 +29,16 @@ describe('CargoTable', () => {
     act(() => options.action.onClick())
     expect(items().map((i) => i.name)).toEqual(['Ящик'])
   })
+
+  // The name cell is an <input>: a narrow column used to cut «Контейнер 20ft»
+  // down to «Контейнер 2», i.e. exactly the digits that tell 20ft from 40ft.
+  // The field now ellipsises instead, and carries the whole name as its title.
+  it('keeps a long cargo name whole in the field title, and ellipsises the narrow field', () => {
+    render(<CargoTable placedAcrossTrips={[]} unit="m" hoveredItemId={null} onHover={() => {}} />)
+    act(() => useCalculator.getState().addItem({ name: 'Контейнер 20ft' }))
+    const field = screen.getByLabelText('Название, Контейнер 20ft') as HTMLInputElement
+    expect(field.getAttribute('title')).toBe('Контейнер 20ft')
+    expect(field.className).toContain('text-ellipsis')
+    expect(field.className).toContain('min-w-40')
+  })
 })
