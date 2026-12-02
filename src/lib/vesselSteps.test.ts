@@ -22,12 +22,21 @@ describe('«Судно» as steps', () => {
     expect(s.zones).toEqual({ summary: 'нет', status: undefined })
     expect(s.stability).toEqual({ summary: 'нет данных судна' })
     expect([s.obstacles, s.photo, s.sockets, s.lashing, s.marks].map((x) => x.summary)).toEqual([
-      '2 препятствия',
+      '2 препятствия · не сверены',
       'загружено',
       '1 розетка',
       '5 точек',
       'нет',
     ])
+    expect(s.obstacles.status).toBeUndefined()
+  })
+
+  // Spec 2026-12-02: whether someone checked the obstacles against the deck.
+  it('says whether the obstacles were checked against the deck', () => {
+    const checked = vesselSteps(input({}, { obstacles: 2, obstacleSurvey: 'confirmed' }))
+    expect(checked.obstacles).toEqual({ summary: '2 препятствия · сверены', status: 'ok' })
+    const changed = vesselSteps(input({}, { obstacles: 2, obstacleSurvey: 'changed' }))
+    expect(changed.obstacles).toEqual({ summary: '2 препятствия · изменены после сверки', status: 'warn' })
   })
 
   it('names the library vessel, its limits and its stability', () => {

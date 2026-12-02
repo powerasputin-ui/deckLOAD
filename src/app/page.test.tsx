@@ -628,8 +628,8 @@ describe('Home (page.tsx)', () => {
     })
     openSection('Судно')
     const obstacles = within(screen.getByRole('list', { name: 'Препятствия на палубе' }))
-    fireEvent.change(obstacles.getByLabelText('Ширина «Кран», м'), { target: { value: '2,5' } })
-    fireEvent.keyDown(obstacles.getByLabelText('Ширина «Кран», м'), { key: 'Enter' })
+    fireEvent.change(obstacles.getByLabelText('Поперёк «Кран», м'), { target: { value: '2,5' } })
+    fireEvent.keyDown(obstacles.getByLabelText('Поперёк «Кран», м'), { key: 'Enter' })
     expect(useCalculator.getState().deck.restrictionZones![0].width).toBe(2.5)
     const rect = within(screen.getByRole('group', { name: 'Нарисовать препятствие' })).getByRole('button', { name: 'Прямоугольник' })
     fireEvent.click(rect)
@@ -1346,7 +1346,8 @@ describe('Home (page.tsx)', () => {
         'Шаг 3. вес груза не ограничен',
         'Шаг 4. нет',
         'Шаг 5. нет данных судна',
-        'нет',
+        // No obstacles — and nobody has checked the deck to say so.
+        'нет · не сверены',
         'нет',
         'нет',
         'нет',
@@ -1419,7 +1420,7 @@ describe('Home (page.tsx)', () => {
       expect(useCalculator.getState().deck.outline).toEqual(outline)
     })
 
-    it('an obstacle is renamed and moved by X/Y; a drawn one carries its outline along', () => {
+    it('an obstacle is renamed and moved by its distances from the stern and the port side; a drawn one carries its outline along', () => {
       render(<Home />)
       act(() => {
         useCalculator.setState({
@@ -1436,12 +1437,73 @@ describe('Home (page.tsx)', () => {
       const name = screen.getByLabelText('Название препятствия «Кран»') as HTMLInputElement
       fireEvent.change(name, { target: { value: 'Кран-балка' } })
       fireEvent.keyDown(name, { key: 'Enter' })
-      const x = screen.getByLabelText('X «Люк», м') as HTMLInputElement
-      fireEvent.change(x, { target: { value: '5' } })
-      fireEvent.keyDown(x, { key: 'Enter' })
+      const fromPort = screen.getByLabelText('От левого борта «Люк», м') as HTMLInputElement
+      fireEvent.change(fromPort, { target: { value: '5' } })
+      fireEvent.keyDown(fromPort, { key: 'Enter' })
       const [crane, hatch] = useCalculator.getState().deck.restrictionZones!
       expect(crane.name).toBe('Кран-балка')
       expect(hatch).toMatchObject({ x: 5, y: 4, outline: [{ x: 5, y: 4 }, { x: 7, y: 4 }, { x: 6, y: 6 }] })
+      // With the bow at the deck's low end, the stern is its far end: 3 m
+      // from it puts the 2 m crane's aft end 3 m short of y = 20.
+      act(() => useCalculator.setState({ deck: { ...useCalculator.getState().deck, deckForwardIsPositiveY: false } }))
+      const fromStern = screen.getByLabelText('От кормы «Кран-балка», м') as HTMLInputElement
+      fireEvent.change(fromStern, { target: { value: '3' } })
+      fireEvent.keyDown(fromStern, { key: 'Enter' })
+      expect(useCalculator.getState().deck.restrictionZones![0]).toMatchObject({ x: 1, y: 15 })
+    })
+
+    // Spec 2026-12-02: an obstacle by its kind, typed in by figures; the deck
+    // checked against reality by someone, until it changes.
+    it('a kind brings its keep-clear distance; one is typed in by figures; height and distance are its own', () => {
+      render(<Home />)
+      act(() => {
+        useCalculator.setState({ deck: { ...useCalculator.getState().deck, restrictionZones: [{ id: 'r', name: 'Кран', shapeType: 'rect', x: 1, y: 1, width: 2, length: 2 }] } })
+      })
+      openSection('Судно')
+      fireEvent.change(screen.getByLabelText('Тип «Кран»'), { target: { value: 'crane' } })
+      expect(useCalculator.getState().deck.restrictionZones![0]).toMatchObject({ kind: 'crane', margin: 0.5 })
+      const height = screen.getByLabelText('Высота «Кран», м') as HTMLInputElement
+      fireEvent.change(height, { target: { value: '4,5' } })
+      fireEvent.keyDown(height, { key: 'Enter' })
+      const margin = screen.getByLabelText('Запас вокруг «Кран», м') as HTMLInputElement
+      fireEvent.change(margin, { target: { value: '1' } })
+      fireEvent.keyDown(margin, { key: 'Enter' })
+      expect(useCalculator.getState().deck.restrictionZones![0]).toMatchObject({ height: 4.5, margin: 1 })
+      // Set by the user, the distance stays through a change of kind.
+      fireEvent.change(screen.getByLabelText('Тип «Кран»'), { target: { value: 'hatch' } })
+      expect(useCalculator.getState().deck.restrictionZones![0]).toMatchObject({ kind: 'hatch', margin: 1 })
+      fireEvent.click(within(screen.getByRole('group', { name: 'Нарисовать препятствие' })).getByRole('button', { name: 'Цифрами' }))
+      expect(useCalculator.getState().deck.restrictionZones![1]).toMatchObject({ name: 'Препятствие 2', x: 0, y: 0, width: 1, length: 1 })
+    })
+
+    it('the deck is checked by someone named, and a changed obstacle takes the check back', () => {
+      render(<Home />)
+      act(() => {
+        useCalculator.setState({ deck: { ...useCalculator.getState().deck, restrictionZones: [{ id: 'r', name: 'Кран', shapeType: 'rect', x: 1, y: 1, width: 2, length: 2, kind: 'crane', margin: 0.5 }] } })
+      })
+      openSection('Судно')
+      const box = within(screen.getByTestId('deck-survey'))
+      expect(box.getByRole('status').getAttribute('data-survey-state')).toBe('unconfirmed')
+      const done = box.getByRole('button', { name: 'Сверено' }) as HTMLButtonElement
+      // Neither a source nor a name yet.
+      expect(done.disabled).toBe(true)
+      fireEvent.change(box.getByLabelText('Откуда препятствия'), { target: { value: 'drawing' } })
+      fireEvent.change(box.getByLabelText('Кто сверил'), { target: { value: 'Иванов, ст. пом.' } })
+      expect(done.disabled).toBe(false)
+      fireEvent.click(done)
+      expect(box.getByRole('status').getAttribute('data-survey-state')).toBe('confirmed')
+      expect(box.getByRole('status').textContent).toMatch(/^Сверены по чертежу, Иванов, ст\. пом\., \d{2}\.\d{2}\.\d{4}$/)
+      // The obstacle moved: the check no longer holds, and says so.
+      const fromPort = screen.getByLabelText('От левого борта «Кран», м') as HTMLInputElement
+      fireEvent.change(fromPort, { target: { value: '3' } })
+      fireEvent.keyDown(fromPort, { key: 'Enter' })
+      expect(box.getByRole('status').getAttribute('data-survey-state')).toBe('changed')
+      expect(box.getByRole('status').textContent).toMatch(/изменена после сверки \(Иванов, ст\. пом\., .+\) — сверьте заново$/)
+      // Checked again, by the same hand.
+      fireEvent.click(box.getByRole('button', { name: 'Сверено' }))
+      expect(box.getByRole('status').getAttribute('data-survey-state')).toBe('confirmed')
+      fireEvent.click(box.getByRole('button', { name: 'Снять отметку' }))
+      expect(box.getByRole('status').getAttribute('data-survey-state')).toBe('unconfirmed')
     })
 
     it('numbers the load zones as «Проверки» names them', () => {

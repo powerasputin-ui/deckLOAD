@@ -44,6 +44,8 @@ import {
   type RestrictionZone,
   type RestrictionZoneShape,
   restrictionZoneExclusions,
+  zoneKeepClearPieces,
+  zoneMargin,
   restrictionZonePolygon,
   polygonArea,
 } from '@/lib/packing'
@@ -2920,8 +2922,24 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
             { key: 'sw', cx: zx, cy: zy + zh },
             { key: 'se', cx: zx + zw, cy: zy + zh },
           ]
+          // Its keep-clear distance (zoneKeepClearPieces): a light area all
+          // round, exactly where cargo may not stand for it. The pieces are
+          // filled at full strength and the group made light as one, so
+          // where they overlap reads the same.
+          const keepClear = zoneMargin(z) > 0 ? zoneKeepClearPieces(z).slice(1) : []
           return (
             <g key={`rzone-${z.id}`}>
+              {keepClear.length > 0 && (
+                <g data-keep-clear={z.id} opacity={0.2} className="pointer-events-none">
+                  {keepClear.map((piece, i) => (
+                    <polygon
+                      key={i}
+                      points={piece.map((p) => { const { sx, sy } = deckToScreen(p.x, p.y); return `${sx},${sy}` }).join(' ')}
+                      fill={palette.danger}
+                    />
+                  ))}
+                </g>
+              )}
               <polygon
                 data-restriction-zone={z.id}
                 points={points}

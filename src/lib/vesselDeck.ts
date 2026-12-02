@@ -22,6 +22,8 @@ export function deckForVessel(tpl: VesselTemplate, current: DeckConfig): DeckCon
     width: len(z.width),
     length: len(z.length),
     ...(z.outline ? { outline: z.outline.map(point) } : {}),
+    ...(z.height !== undefined ? { height: len(z.height) } : {}),
+    ...(z.margin !== undefined ? { margin: len(z.margin) } : {}),
   })
   return {
     // The library entry says what the deck is of: a vessel, or a platform
@@ -41,6 +43,9 @@ export function deckForVessel(tpl: VesselTemplate, current: DeckConfig): DeckCon
     length: len(tpl.deck.length),
     outline: tpl.deck.outline?.map(point),
     restrictionZones: tpl.restrictionZones?.map(zone),
+    // Its obstacles' survey comes with them: the check holds for the deck
+    // it was made on (deckSurvey.ts), in metres, whatever the unit.
+    survey: tpl.survey,
     // A vessel saved from a calculation brings its load zones along.
     loadZones: tpl.loadZones?.map((z: LoadZone): LoadZone => ({ ...z, x: len(z.x), y: len(z.y), width: len(z.width), length: len(z.length) })),
     // The vessel's own approved figures bind as soon as it is applied — the

@@ -34,6 +34,7 @@ import { CSS_G, cssAccelerations, securingBalance, type Accelerations, type Secu
 import { fmtNumber } from './utils'
 import { autoPlacementKey } from './stackSelection'
 import type { PlanFacts, StackRef, TripFacts, TripFindings, TripStability } from './checks'
+import { deckSurveyState } from './deckSurvey'
 
 export interface PlanInput {
   mode: 'auto' | 'manual'
@@ -100,6 +101,12 @@ export function gatherPlanFacts(p: PlanInput): PlanFacts {
     zoneCount: deck.loadZones?.length ?? 0,
     deckStrength: deckStrengthState(deck),
     separationRuleCount: p.separationRules.length,
+    deckSurvey: {
+      state: deckSurveyState(deck),
+      obstacles: deck.restrictionZones?.length ?? 0,
+      untyped: (deck.restrictionZones ?? []).filter((z) => z.kind === undefined).length,
+      noHeight: (deck.restrictionZones ?? []).filter((z) => z.height === undefined && z.kind !== 'passage').length,
+    },
     lashing: {
       securedStacks: records.filter((r) => !isQuarantined(r) && lashingVerdict(r, deck, items) !== 'none').length,
       shortStacks: sum((f) => f.lashingShort.length),

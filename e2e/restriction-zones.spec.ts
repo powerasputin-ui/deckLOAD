@@ -255,7 +255,7 @@ test.describe('Restriction (obstacle) zones', () => {
     const before = await zonePolygon.boundingBox()
     if (!before) throw new Error('zone polygon not found')
 
-    const widthField = page.getByLabel(/^Ширина «Кран»/)
+    const widthField = page.getByLabel(/^Поперёк «Кран»/)
     await widthField.fill('1')
     await widthField.blur()
     // «Ширина» runs across the ship: up and down on the drawing.

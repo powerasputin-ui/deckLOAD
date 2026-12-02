@@ -55,6 +55,7 @@ import {
 import { type Unit, UNIT_LABEL, convertLength } from '@/lib/units'
 import { convStabilityOverride, itemWithConv } from '@/lib/itemUnits'
 import { keptByVariants } from '@/lib/variantKeep'
+import { confirmDeckSurvey, type DeckSurvey, type DeckSurveySource } from '@/lib/deckSurvey'
 import { deckForVessel } from '@/lib/vesselDeck'
 import type { VesselTemplate } from '@/lib/vesselTemplates'
 import { autoPlacementKey } from '@/lib/stackSelection'
@@ -137,6 +138,9 @@ export interface DeckConfig {
   powerSockets?: PowerSocket[] // visual-only markers showing where deck electrical outlets are
   annotations?: DeckAnnotation[] // free-text leader notes / bow-stern-port-starboard labels — purely documentation, never read by any calculation
   restrictionZones?: RestrictionZone[] // hard-blocked obstacle zones (crane, bulwark, etc.) — never placeable
+  // Where the obstacles came from and who checked them against the deck
+  // (deckSurvey.ts, spec 2026-12-02): no check, no green.
+  survey?: DeckSurvey
   vesselMotion?: VesselMotion // acceleration coefficients + friction used by the lashing check
   backgroundImage?: string // compressed JPEG data URL of a real deck photo/drawing — the WHOLE upload, never cropped
   backgroundImageOpacity?: number // 0..1, seeded to 0.5 the first time a photo is attached
@@ -396,9 +400,14 @@ interface CalculatorState {
   setDeckPhotoTool: (tool: 'move' | 'calibrate' | null) => void
 
   // Restriction (obstacle) zones — hard-blocked everywhere (manual + auto).
-  addRestrictionZone: (zone: { shapeType: RestrictionZoneShape; name: string; x: number; y: number; width: number; length: number; outline?: { x: number; y: number }[] }) => void
+  addRestrictionZone: (zone: Omit<RestrictionZone, 'id'>) => void
   updateRestrictionZone: (id: string, patch: Partial<Omit<RestrictionZone, 'id'>>) => void
   removeRestrictionZone: (id: string) => void
+  // The deck's survey (deckSurvey.ts): its source, and the check made now
+  // by someone — or taken back.
+  setDeckSurveySource: (source: DeckSurveySource) => void
+  confirmDeckSurvey: (by: string) => void
+  clearDeckSurveyCheck: () => void
   setDrawingRestrictionShape: (shape: RestrictionZoneShape | null) => void
   setDrawingRestrictionZoneFreeform: (v: boolean) => void
   setVesselMotion: (patch: Partial<VesselMotion>) => void
@@ -1238,6 +1247,8 @@ export const useCalculator = create<CalculatorState>()(
             width: conv(z.width),
             length: conv(z.length),
             outline: z.outline?.map((p) => ({ x: conv(p.x), y: conv(p.y) })),
+            ...(z.height !== undefined ? { height: conv(z.height) } : {}),
+            ...(z.margin !== undefined ? { margin: conv(z.margin) } : {}),
           })),
           powerSockets: s.deck.powerSockets?.map((p) => ({
             ...p,
@@ -2219,6 +2230,10 @@ export const useCalculator = create<CalculatorState>()(
         restrictionZones: (s.deck.restrictionZones ?? []).filter((z) => z.id !== id),
       },
     })),
+  setDeckSurveySource: (source) => set((s) => ({ deck: { ...s.deck, survey: { ...s.deck.survey, source } } })),
+  confirmDeckSurvey: (by) =>
+    set((s) => (by.trim() && s.deck.survey?.source && s.deck.survey.source !== 'none' ? { deck: { ...s.deck, survey: confirmDeckSurvey(s.deck, by) } } : {})),
+  clearDeckSurveyCheck: () => set((s) => ({ deck: { ...s.deck, survey: s.deck.survey?.source ? { source: s.deck.survey.source } : undefined } })),
   setVesselMotion: (patch) =>
     set((s) => ({
       deck: {

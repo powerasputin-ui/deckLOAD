@@ -287,7 +287,9 @@ describe('buildPlanPdf', () => {
     const sheet = buildPlanPdf(input({ ...DEMO_DECK, maxDeckCargoT: 10 } as DeckConfig, items)).trips[0]
     expect(sheet.weight.text).toMatch(/^Вес груза: [\d.]+ т из 10 т — лимит судна$/)
     expect(sheet.area).toMatch(/^Загрузка площади: \d+% — занято [\d.]+ из 160 м²$/)
-    expect(sheet.checks.map((c) => c.title)).toEqual(['Вместимость и рейсы', 'Вес палубы', 'Зоны т/м²', 'Сепарация', 'Крепление', 'Остойчивость'])
+    expect(sheet.checks.map((c) => c.title)).toEqual(['Вместимость и рейсы', 'Вес палубы', 'Зоны т/м²', 'Ограничения палубы', 'Сепарация', 'Крепление', 'Остойчивость'])
+    // The sheet the crew gets says the deck's obstacles weren't checked.
+    expect(sheet.checks.find((c) => c.title === 'Ограничения палубы')).toMatchObject({ status: 'none', detail: 'Не сверены с палубой' })
     expect(sheet.checks.find((c) => c.title === 'Остойчивость')).toMatchObject({ status: 'none', word: 'не проверялось', detail: 'Нет данных судна' })
     expect(sheet.stability.only).toBe('Остойчивость не рассчитывалась: нет данных судна')
     const unlimited = buildPlanPdf(input({ ...DEMO_DECK } as DeckConfig, items)).trips[0]

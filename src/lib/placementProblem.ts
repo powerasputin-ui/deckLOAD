@@ -70,8 +70,12 @@ export function placementProblem(target: PlacementTarget, around: PlacementSurro
     return 'рядом точка крепления'
   }
   if (around.restrictionZones?.length) {
-    const zone = restrictionZoneExclusions(around.restrictionZones).find((z) => collidesPrecisely(target, [z], gap))
-    if (zone) return `препятствие «${zone.name}»`
+    const hits = restrictionZoneExclusions(around.restrictionZones).filter((z) => collidesPrecisely(target, [z], gap))
+    // In the obstacle itself, or only within its keep-clear distance.
+    const inside = hits.find((z) => !z.keepClear)
+    if (inside) return `препятствие «${inside.name}»`
+    const near = hits[0]
+    if (near) return `ближе ${fmtNumber(near.margin)} ${around.unitLabel} к препятствию «${near.name}»`
   }
   const separation = separationProblem(target, others, around.separationRules, around.unitLabel)
   if (separation) return separation

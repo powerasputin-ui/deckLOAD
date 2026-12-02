@@ -85,6 +85,8 @@ export interface VesselStepsInput {
     strength?: { chosenTPerM2?: number; pending: boolean }
     zones: number
     obstacles: number
+    // Whether someone checked the obstacles against the deck (deckSurvey.ts).
+    obstacleSurvey?: 'confirmed' | 'changed' | 'unconfirmed'
     photo: boolean
     sockets: number
     // Lashing points on the deck tied to no stack.
@@ -164,7 +166,12 @@ export function vesselSteps(s: VesselStepsInput): Record<VesselStepId, VesselSte
       status: strength?.pending ? undefined : (fromCheck(s.checks.zones) ?? (d.zones > 0 ? 'ok' : undefined)),
     },
     stability,
-    obstacles: { summary: count(d.obstacles, 'препятствие', 'препятствия', 'препятствий') },
+    obstacles: {
+      summary: `${count(d.obstacles, 'препятствие', 'препятствия', 'препятствий')} · ${
+        d.obstacleSurvey === 'confirmed' ? 'сверены' : d.obstacleSurvey === 'changed' ? 'изменены после сверки' : 'не сверены'
+      }`,
+      status: d.obstacleSurvey === 'confirmed' ? 'ok' : d.obstacleSurvey === 'changed' ? 'warn' : undefined,
+    },
     photo: { summary: d.photo ? 'загружено' : 'нет' },
     sockets: { summary: count(d.sockets, 'розетка', 'розетки', 'розеток') },
     lashing: { summary: count(d.lashingPoints, 'точка', 'точки', 'точек') },

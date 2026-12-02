@@ -15,6 +15,7 @@ import type { LoadZone, RestrictionZone } from './packing'
 import type { ObjectKind } from './objectKind'
 import type { SemiSubData } from './semiSub'
 import type { JackUpData } from './jackUp'
+import type { DeckSurvey } from './deckSurvey'
 
 export interface VesselTemplate {
   id: string
@@ -49,6 +50,9 @@ export interface VesselTemplate {
   // on apply, same mechanism a user could draw by hand, just pre-filled
   // from the real drawing.
   restrictionZones?: RestrictionZone[]
+  // Where the obstacles came from and who checked them against the deck
+  // (deckSurvey.ts): a vessel saved checked comes back checked, in any unit.
+  survey?: DeckSurvey
   // The deck's rated load zones (t/m²): a vessel the user saved from a
   // calculation brings its zones along; a built-in one has its strength in
   // `limits` instead.

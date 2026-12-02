@@ -54,7 +54,8 @@ export function newUserVesselId(): string {
 }
 
 // The vessel a calculation's deck describes, as the library keeps it — in
-// metres: the deck's size and shape, its obstacles and load zones, its
+// metres: the deck's size and shape, its obstacles (and who checked them
+// against the deck) and load zones, its
 // limits, the vessel's stability data, the deck's place on the hull and its
 // bow. What belongs to a plan stays out: cargo, marks, sockets, lashing
 // points, the deck's photo (too large for the browser's storage).
@@ -62,6 +63,13 @@ export function vesselFromDeck(deck: DeckConfig, entry: { id: string; label: str
   const m = (v: number) => convertLength(v, deck.unit, 'm')
   const point = (p: { x: number; y: number }) => ({ x: m(p.x), y: m(p.y) })
   const zone = <Z extends { x: number; y: number; width: number; length: number }>(z: Z): Z => ({ ...z, x: m(z.x), y: m(z.y), width: m(z.width), length: m(z.length) })
+  // An obstacle's height and keep-clear distance are lengths too.
+  const obstacle = (z: RestrictionZone): RestrictionZone => ({
+    ...zone(z),
+    ...(z.outline ? { outline: z.outline.map(point) } : {}),
+    ...(z.height !== undefined ? { height: m(z.height) } : {}),
+    ...(z.margin !== undefined ? { margin: m(z.margin) } : {}),
+  })
   const applied = appliedVessel(deck)
   const limits: NonNullable<VesselTemplate['limits']> = {
     deckStrengthTPerM2: applied?.deckStrengthTPerM2,
@@ -74,7 +82,8 @@ export function vesselFromDeck(deck: DeckConfig, entry: { id: string; label: str
     label: entry.label,
     note: entry.note,
     deck: { width: m(deck.width), length: m(deck.length), outline: deck.outline?.map(point) },
-    restrictionZones: deck.restrictionZones?.map((z: RestrictionZone) => ({ ...zone(z), ...(z.outline ? { outline: z.outline.map(point) } : {}) })),
+    restrictionZones: deck.restrictionZones?.map(obstacle),
+    survey: deck.survey,
     // The zone over the whole deck a disputed deck strength's choice made
     // is that choice's: it is made anew for each operation (VesselCard).
     loadZones: deck.loadZones

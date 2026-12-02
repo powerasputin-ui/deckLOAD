@@ -29,6 +29,8 @@ import {
   erodePolygon,
   pipePyramidSpreadMargin,
   restrictionZonePolygon,
+  zoneKeepClearPieces,
+  zoneMargin,
   zoneIdsOverlapping,
   type LoadZone,
   type PlacedItem,
@@ -117,6 +119,7 @@ const INK_2 = '#4B5D70'
 const LINE_STRONG = '#7D8EA0'
 const DECK_FILL = '#F1F4F7'
 const OBSTACLE_FILL = '#E3E8ED'
+const KEEP_CLEAR_FILL = '#F6E7E5'
 const PROBLEM = '#DC2626'
 const PROBLEM_LIGHT = '#F4B4AE'
 const LASHING_BADGE = '#B45309'
@@ -183,6 +186,16 @@ export function buildPlanDrawing(input: PlanDrawingInput): PlanDrawing {
     const over = !!loadOf(z.id)?.exceeded
     if (over) shapes.push(...hatch(rectPoints(r), PROBLEM_LIGHT, 0.75, 4, -45))
     shapes.push({ kind: 'rect', ...r, stroke: over ? { color: PROBLEM, width: 1 } : { color: INK_2, width: 0.75, dash: [4, 2] } })
+  }
+
+  // Their keep-clear distance (zoneKeepClearPieces, spec 2026-12-02): a
+  // light area round each, under it — the same colour all over, so where
+  // the pieces of a hand-drawn one overlap reads the same — and, when it is
+  // one piece, its dashed edge.
+  for (const zone of deck.restrictionZones ?? []) {
+    const pieces = zoneMargin(zone) > 0 ? zoneKeepClearPieces(zone).slice(1).map((piece) => piece.map((p) => at(p.x, p.y))) : []
+    for (const points of pieces) shapes.push({ kind: 'poly', points, fill: KEEP_CLEAR_FILL })
+    if (pieces.length === 1) shapes.push({ kind: 'poly', points: pieces[0], stroke: { color: INK_2, width: 0.5, dash: [3, 2] } })
   }
 
   // Obstacles: grey, hatched, outlined.

@@ -15,10 +15,11 @@ import type { SectionId } from './workflow'
 import type { VesselStepId } from './vesselSteps'
 import type { SemiSubCheckId, SemiSubResult } from './semiSub'
 import type { JackUpCheckId, JackUpResult } from './jackUp'
+import { deckSurveyLine, type DeckSurveyState } from './deckSurvey'
 
 export type CheckStatus = 'ok' | 'warn' | 'error' | 'none'
 
-export type CheckId = 'capacity' | 'deck-weight' | 'zones' | 'separation' | 'lashing' | 'stability' | 'attention' | SemiSubCheckId | JackUpCheckId
+export type CheckId = 'capacity' | 'deck-weight' | 'zones' | 'deck-survey' | 'separation' | 'lashing' | 'stability' | 'attention' | SemiSubCheckId | JackUpCheckId
 
 export interface Check {
   id: CheckId
@@ -117,6 +118,16 @@ export interface PlanFacts {
   // yet, or chosen but the zone over the whole deck that carries it is gone.
   deckStrength?: 'pending' | 'unchecked'
   separationRuleCount: number
+  // The deck's obstacles and whether someone checked them against the deck
+  // (deckSurvey.ts, spec 2026-12-02).
+  deckSurvey?: {
+    state: DeckSurveyState
+    obstacles: number
+    // Obstacles given no kind (drawn before kinds, or not since), and with
+    // no height given.
+    untyped: number
+    noHeight: number
+  }
   lashing: {
     // Stacks with lashing points attached, and those of them short of
     // securing: the force balance fails, or fewer points than the required
@@ -228,6 +239,19 @@ export function buildChecks(f: PlanFacts): Check[] {
       if (weightless > 0) checks.push({ ...base, status: 'warn', detail: `Зоны в лимите · ${weightlessWords(weightless)}` })
       else checks.push({ ...base, status: 'ok', detail: 'Все зоны в лимите' })
     }
+  }
+
+  // Ограничения палубы: no obstacles checked against the deck, no green.
+  if (f.deckSurvey) {
+    const state = f.deckSurvey.state
+    checks.push({
+      id: 'deck-survey',
+      title: 'Ограничения палубы',
+      target: 'vessel',
+      targetStep: 'obstacles',
+      status: state.status === 'confirmed' ? 'ok' : 'none',
+      detail: upperFirst(deckSurveyLine(state)),
+    })
   }
 
   // Сепарация.
@@ -450,6 +474,13 @@ export function checkDetails(f: PlanFacts, id: CheckId): CheckDetails {
         break
     }
   })
+  // The deck's, not a trip's: what its obstacles leave unsaid.
+  if (id === 'deck-survey' && f.deckSurvey) {
+    const d = f.deckSurvey
+    lines.push({ status: 'info', text: `Препятствий на палубе: ${d.obstacles}` })
+    if (d.untyped > 0) lines.push({ status: 'info', text: `Без типа: ${d.untyped}` })
+    if (d.noHeight > 0) lines.push({ status: 'info', text: `Без высоты: ${d.noHeight}` })
+  }
   // The cargo itself, not a trip's: what fits nowhere, or waits to be placed.
   if (id === 'capacity')
     lines.unshift(...(f.unfit ?? []).map((u) => ({ status: f.mode === 'auto' ? ('error' as const) : ('warn' as const), text: `«${u.name}»: ${lowerFirst(u.reason)}` })))
@@ -458,4 +489,8 @@ export function checkDetails(f: PlanFacts, id: CheckId): CheckDetails {
 
 function lowerFirst(text: string): string {
   return text.charAt(0).toLocaleLowerCase('ru') + text.slice(1)
+}
+
+function upperFirst(text: string): string {
+  return text.charAt(0).toLocaleUpperCase('ru') + text.slice(1)
 }

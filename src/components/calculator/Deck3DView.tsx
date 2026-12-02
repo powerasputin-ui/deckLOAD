@@ -15,9 +15,10 @@ import { DRAG_THRESHOLD_PX, isStackSelected, type StackSelection } from '@/lib/s
 import { THEME_TOKENS } from '@/lib/theme'
 import { BOW_ARROW } from './DeckDrawingFrame'
 import { autoPlacementKey } from '@/store/calculator'
-import type { LoadZone, PackingResult, ManualPlacement, PinnedPlacement } from '@/lib/packing'
+import type { LoadZone, PackingResult, ManualPlacement, PinnedPlacement, RestrictionZone } from '@/lib/packing'
 import { deckLevels } from '@/lib/stability'
 import { sceneBoxes, type PinData } from '@/lib/sceneBoxes'
+import { sceneObstacles } from '@/lib/sceneObstacles'
 import { convertLength, type Unit } from '@/lib/units'
 
 
@@ -37,6 +38,9 @@ interface Deck3DViewProps {
   loadZones?: LoadZone[]
   // The deck's unit, which the levels (in metres) are brought into.
   unit?: Unit
+  // The deck's obstacles, drawn by what they are at their height
+  // (sceneObstacles.ts).
+  restrictionZones?: RestrictionZone[]
   // Pixels at the right of the view covered by the inspector (spec 5.4).
   coveredRight?: number
   mode: 'auto' | 'manual'
@@ -113,6 +117,7 @@ export default function Deck3DView({
   objectKind,
   loadZones,
   unit = 'm',
+  restrictionZones,
   coveredRight = 0,
   mode,
   manualPlacements,
@@ -175,6 +180,8 @@ export default function Deck3DView({
       })),
     [levels, deckWidth, deckLength, unit]
   )
+
+  const obstacles = useMemo(() => sceneObstacles(restrictionZones, deckWidth, deckLength), [restrictionZones, deckWidth, deckLength])
 
   const boxes = useMemo(
     () => sceneBoxes({ placed: result.placed, deckWidth, deckLength, mode, manualPlacements, pinnedPlacements, cargoNumberByItemId, levels, unit }),
@@ -328,6 +335,17 @@ export default function Deck3DView({
             </mesh>
           )
         )}
+
+        {/* The deck's obstacles by what they are, at their height; one with
+            no height given lies flat and see-through. Not clickable: they
+            are the deck's, edited in «Судно». */}
+        {obstacles.map((o) => (
+          <mesh key={o.key} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} raycast={() => null}>
+            <extrudeGeometry args={[new THREE.Shape(o.points.map((p) => new THREE.Vector2(p.x, p.y))), { depth: o.height, bevelEnabled: false }]} />
+            <meshStandardMaterial color={o.color} transparent={!o.heightGiven} opacity={o.heightGiven ? 1 : 0.55} {...SURFACE} />
+            <Outline color={palette.deckOutline} />
+          </mesh>
+        ))}
 
         {boxes.map((b) => {
           // A selected stack: accent edges and a light accent glow over its

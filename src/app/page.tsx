@@ -1734,6 +1734,7 @@ export default function Home() {
                   objectKind={deck.objectKind}
                   loadZones={deck.loadZones}
                   unit={deck.unit}
+                  restrictionZones={deck.restrictionZones}
                   coveredRight={inspected || inspectedSelection ? INSPECTOR_WIDTH_PX - 16 : 0}
                   mode={mode}
                   manualPlacements={manualPlacements}

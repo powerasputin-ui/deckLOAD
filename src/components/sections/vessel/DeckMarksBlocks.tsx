@@ -1,12 +1,16 @@
 'use client'
 
-import { Anchor, Ban, Circle, Diamond, MessageSquare, Pencil, Plug, Square, Trash2, Triangle } from 'lucide-react'
+import { useState } from 'react'
+import { Anchor, Ban, Circle, Diamond, MessageSquare, Pencil, Plug, Ruler, ShieldAlert, ShieldCheck, Square, Trash2, Triangle } from 'lucide-react'
 import { PanelBlock } from '@/components/shell/SectionPanel'
 import { NumberField } from '@/components/calculator/NumberField'
 import { TextField } from '@/components/calculator/TextField'
+import { Input } from '@/components/ui/input'
 import { useCalculator, UNIT_LABEL } from '@/store/calculator'
 import type { RestrictionZoneShape } from '@/lib/packing'
 import { cn, fmtNumber } from '@/lib/utils'
+import { OBSTACLE_KINDS, OBSTACLE_KIND_LABEL, isObstacleKind, newTypedObstacle, obstacleCornerFor, obstacleKindOf, obstacleKindPatch, obstaclePosition } from '@/lib/obstacles'
+import { DECK_SURVEY_SOURCE_LABEL, deckSurveyLine, deckSurveyState } from '@/lib/deckSurvey'
 
 // Stable empty-array references for zustand selectors — a fresh `[]` every
 // selector call reads as "the snapshot changed" and re-renders forever.
@@ -66,17 +70,22 @@ function RemoveButton({ label, onClick }: { label: string; onClick: () => void }
 export function ObstaclesBlock() {
   const zones = useCalculator((s) => s.deck.restrictionZones ?? EMPTY_ZONES)
   const unit = useCalculator((s) => s.deck.unit)
+  const deckLength = useCalculator((s) => s.deck.length)
+  const forward = useCalculator((s) => s.deck.deckForwardIsPositiveY ?? true)
   const drawingShape = useCalculator((s) => s.drawingRestrictionShape)
   const setDrawingShape = useCalculator((s) => s.setDrawingRestrictionShape)
   const freeform = useCalculator((s) => s.drawingRestrictionZoneFreeform)
   const setFreeform = useCalculator((s) => s.setDrawingRestrictionZoneFreeform)
+  const addZone = useCalculator((s) => s.addRestrictionZone)
   const updateZone = useCalculator((s) => s.updateRestrictionZone)
   const removeZone = useCalculator((s) => s.removeRestrictionZone)
   const u = UNIT_LABEL[unit]
+  const deck = { length: deckLength, unit, deckForwardIsPositiveY: forward }
 
   return (
     <PanelBlock title="Препятствия" fold="obstacles">
-      <Hint>Груз в препятствие не ставится — ни вручную, ни авторасстановкой.</Hint>
+      <DeckSurveyBox />
+      <Hint>Груз в препятствие и в его запас не ставится — ни вручную, ни авторасстановкой.</Hint>
       <div role="group" aria-label="Нарисовать препятствие" className="flex flex-wrap gap-1.5">
         {SHAPES.map(({ shapeType, label, Icon }) => (
           <ToolButton key={shapeType} label={label} pressed={drawingShape === shapeType} onClick={() => setDrawingShape(drawingShape === shapeType ? null : shapeType)}>
@@ -87,6 +96,10 @@ export function ObstaclesBlock() {
           <Pencil className="h-4 w-4" aria-hidden="true" />
           Нарисовать
         </ToolButton>
+        <ToolButton pressed={false} onClick={() => addZone(newTypedObstacle(zones.length + 1, deck))}>
+          <Ruler className="h-4 w-4" aria-hidden="true" />
+          Цифрами
+        </ToolButton>
       </div>
       {drawingShape && <Hint>Потяните на палубе, чтобы задать размер. Название — в форме, которая появится; Esc — отмена.</Hint>}
       {freeform && <Hint>Кликайте по палубе, ставя точки контура (не меньше 3), и замкните его кликом у первой точки. Backspace — убрать точку, Esc — отмена.</Hint>}
@@ -95,13 +108,16 @@ export function ObstaclesBlock() {
           {zones.map((z) => {
             // A drawn obstacle's outline is in deck coordinates: it moves
             // with its corner.
-            const moveTo = (patch: { x?: number; y?: number }) => {
-              const dx = (patch.x ?? z.x) - z.x
-              const dy = (patch.y ?? z.y) - z.y
-              updateZone(z.id, { ...patch, ...(z.outline ? { outline: z.outline.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) })
+            const moveTo = (to: { fromStern?: number; fromPort?: number }) => {
+              const { x, y } = obstacleCornerFor(z, to, deck)
+              const dx = x - z.x
+              const dy = y - z.y
+              updateZone(z.id, { x, y, ...(z.outline ? { outline: z.outline.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) })
             }
+            const at = obstaclePosition(z, deck)
+            const field = 'h-7 w-14 px-1.5 text-right text-xs tabular-nums'
             return (
-              <li key={z.id} className="space-y-1 rounded-md border border-line p-1.5">
+              <li key={z.id} className="space-y-1 rounded-md border border-line p-1.5" data-obstacle={z.id}>
                 <div className="flex items-center gap-1.5">
                   <Ban className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden="true" />
                   <TextField
@@ -110,47 +126,64 @@ export function ObstaclesBlock() {
                     onCommit={(v) => v.trim() && updateZone(z.id, { name: v.trim() })}
                     className="h-7 min-w-0 flex-1 text-sm"
                   />
+                  <select
+                    aria-label={`Тип «${z.name}»`}
+                    value={obstacleKindOf(z)}
+                    onChange={(e) => {
+                      if (isObstacleKind(e.target.value)) updateZone(z.id, obstacleKindPatch(z, e.target.value, unit))
+                    }}
+                    className="h-7 w-28 shrink-0 rounded border border-input bg-background px-1 text-xs text-ink"
+                  >
+                    {OBSTACLE_KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {OBSTACLE_KIND_LABEL[k]}
+                      </option>
+                    ))}
+                  </select>
                   <RemoveButton label={`Удалить препятствие «${z.name}»`} onClick={() => removeZone(z.id)} />
                 </div>
                 <div className="flex flex-wrap items-center gap-1 pl-5 text-xs text-ink-2">
-                  X
-                  <NumberField
-                    aria-label={`X «${z.name}», ${u}`}
-                    value={z.x}
-                    onCommit={(v) => moveTo({ x: v })}
-                    className="h-7 w-14 px-1.5 text-right text-xs tabular-nums"
-                  />
-                  Y
-                  <NumberField
-                    aria-label={`Y «${z.name}», ${u}`}
-                    value={z.y}
-                    onCommit={(v) => moveTo({ y: v })}
-                    className="h-7 w-14 px-1.5 text-right text-xs tabular-nums"
-                  />
+                  от кормы
+                  <NumberField aria-label={`От кормы «${z.name}», ${u}`} value={at.fromStern} onCommit={(v) => moveTo({ fromStern: v })} className={field} />
+                  от лев. борта
+                  <NumberField aria-label={`От левого борта «${z.name}», ${u}`} value={at.fromPort} onCommit={(v) => moveTo({ fromPort: v })} className={field} />
+                  {u}
+                </div>
+                <div className="flex flex-wrap items-center gap-1 pl-5 text-xs text-ink-2">
                   {z.shapeType === 'custom' ? (
                     <span>
-                      своя форма, {fmtNumber(z.width)}×{fmtNumber(z.length)} {u}
+                      своя форма, {fmtNumber(z.length)}×{fmtNumber(z.width)} {u}
                     </span>
                   ) : (
                     <>
-                      <NumberField
-                        aria-label={`Ширина «${z.name}», ${u}`}
-                        value={z.width}
-                        min={0.01}
-                        onCommit={(v) => updateZone(z.id, { width: v })}
-                        className="ml-1 h-7 w-14 px-1.5 text-right text-xs tabular-nums"
-                      />
-                      ×
-                      <NumberField
-                        aria-label={`Длина «${z.name}», ${u}`}
-                        value={z.length}
-                        min={0.01}
-                        onCommit={(v) => updateZone(z.id, { length: v })}
-                        className="h-7 w-14 px-1.5 text-right text-xs tabular-nums"
-                      />
+                      вдоль
+                      <NumberField aria-label={`Вдоль «${z.name}», ${u}`} value={z.length} min={0.01} onCommit={(v) => updateZone(z.id, { length: v })} className={field} />
+                      поперёк
+                      <NumberField aria-label={`Поперёк «${z.name}», ${u}`} value={z.width} min={0.01} onCommit={(v) => updateZone(z.id, { width: v })} className={field} />
                       {u}
                     </>
                   )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1 pl-5 text-xs text-ink-2">
+                  высота
+                  <NumberField
+                    aria-label={`Высота «${z.name}», ${u}`}
+                    value={z.height}
+                    min={0}
+                    placeholder="—"
+                    onCommit={(v) => updateZone(z.id, { height: v })}
+                    onClear={() => updateZone(z.id, { height: undefined })}
+                    className={field}
+                  />
+                  запас
+                  <NumberField
+                    aria-label={`Запас вокруг «${z.name}», ${u}`}
+                    value={z.margin ?? 0}
+                    min={0}
+                    onCommit={(v) => updateZone(z.id, { margin: v > 0 ? v : undefined })}
+                    className={field}
+                  />
+                  {u}
                 </div>
               </li>
             )
@@ -158,6 +191,86 @@ export function ObstaclesBlock() {
         </ul>
       )}
     </PanelBlock>
+  )
+}
+
+// Where the obstacles came from, and who checked them against the deck
+// (deckSurvey.ts): the check holds for the deck it was made on — a changed
+// obstacle takes it back.
+function DeckSurveyBox() {
+  const deck = useCalculator((s) => s.deck)
+  const setSource = useCalculator((s) => s.setDeckSurveySource)
+  const confirm = useCalculator((s) => s.confirmDeckSurvey)
+  const clear = useCalculator((s) => s.clearDeckSurveyCheck)
+  const state = deckSurveyState(deck)
+  const source = deck.survey?.source
+  const [by, setBy] = useState(deck.survey?.confirmedBy ?? '')
+  const canConfirm = !!source && source !== 'none' && by.trim().length > 0
+  return (
+    <div className="space-y-1.5 rounded-md border border-line p-2" data-testid="deck-survey">
+      <label className="flex items-center justify-between gap-2 text-xs text-ink-2">
+        Откуда препятствия
+        <select
+          aria-label="Откуда препятствия"
+          value={source ?? ''}
+          onChange={(e) => {
+            const v = e.target.value
+            if (v === 'drawing' || v === 'measured' || v === 'none') setSource(v)
+          }}
+          className="h-7 rounded border border-input bg-background px-1 text-xs text-ink"
+        >
+          <option value="" disabled>
+            Не указано
+          </option>
+          {(['drawing', 'measured', 'none'] as const).map((k) => (
+            <option key={k} value={k}>
+              {DECK_SURVEY_SOURCE_LABEL[k]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p
+        role="status"
+        data-survey-state={state.status}
+        className={cn('flex items-start gap-1.5 text-xs', state.status === 'confirmed' ? 'text-ok' : state.status === 'changed' ? 'text-warn' : 'text-ink-2')}
+      >
+        {state.status === 'confirmed' ? <ShieldCheck className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <ShieldAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+        <span>
+          {state.status === 'confirmed' ? 'Сверены' : 'Препятствия'} {state.status === 'confirmed' ? deckSurveyLine(state).replace(/^сверены /, '') : deckSurveyLine(state)}
+        </span>
+      </p>
+      {state.status === 'confirmed' ? (
+        <button type="button" onClick={clear} className="text-xs text-ink-2 underline underline-offset-4 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          Снять отметку
+        </button>
+      ) : (
+        source !== 'none' && (
+          <div className="flex items-center gap-1.5">
+            <Input
+              aria-label="Кто сверил"
+              value={by}
+              placeholder="Кто сверил: фамилия, должность"
+              onChange={(e) => setBy(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && canConfirm) confirm(by)
+              }}
+              className="h-7 min-w-0 flex-1 text-xs"
+            />
+            <button
+              type="button"
+              disabled={!canConfirm}
+              onClick={() => confirm(by)}
+              className="inline-flex h-7 shrink-0 items-center rounded-md border border-line px-2 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Сверено
+            </button>
+          </div>
+        )
+      )}
+      {state.status !== 'confirmed' && source !== 'none' && (
+        <Hint>Сверьте препятствия с палубой — по чертежу или замерами на борту — и отметьте, кто сверил. Изменение палубы или препятствий снимает отметку.</Hint>
+      )}
+    </div>
   )
 }
 

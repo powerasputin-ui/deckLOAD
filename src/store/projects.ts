@@ -7,6 +7,8 @@ import type { PipeNestSpec } from '@/lib/pipeNest'
 import type { VesselStabilityData, DeckShipFrameInput, KNCrossCurves, VariableWeightItem, StabilityLimit } from '@/lib/stability'
 import type { AppliedVessel } from '@/lib/vesselLibrary'
 import { isObjectKind, isPlatformStatus, type ObjectKind, type PlatformStatus } from '@/lib/objectKind'
+import { isObstacleKind } from '@/lib/obstacles'
+import type { DeckSurvey, DeckSurveySnapshot } from '@/lib/deckSurvey'
 import type { SemiSubData, SemiSubMode } from '@/lib/semiSub'
 import type { JackUpData } from '@/lib/jackUp'
 import type { VesselTemplate } from '@/lib/vesselTemplates'
@@ -642,6 +644,7 @@ export function normalizeLibraryVessel(value: unknown): VesselTemplate | undefin
     note: typeof v.note === 'string' ? v.note : '',
     deck: { width, length, outline: normalizeOutline(deck?.outline) },
     restrictionZones: normalizeRestrictionZones(v.restrictionZones),
+    survey: normalizeDeckSurvey(v.survey),
     loadZones: normalizeLoadZones(v.loadZones),
     vessel: normalizeVessel(v.vessel),
     shipFrame: normalizeShipFrame(v.shipFrame),
@@ -828,9 +831,55 @@ function normalizeRestrictionZones(value: unknown): DeckConfig['restrictionZones
       width: toFinitePositive(zone.width, 1),
       length: toFinitePositive(zone.length, 1),
       outline: normalizeOutline(zone.outline),
+      // What it is, how high, how far cargo keeps from it (spec 2026-12-02);
+      // an obstacle from before has none of them.
+      ...(isObstacleKind(zone.kind) ? { kind: zone.kind } : {}),
+      ...(toOptionalNonNegative(zone.height) !== undefined ? { height: toOptionalNonNegative(zone.height) } : {}),
+      ...(toOptionalNonNegative(zone.margin) ? { margin: toOptionalNonNegative(zone.margin) } : {}),
     }
   })
   return zones.length > 0 ? zones : undefined
+}
+
+// The deck's survey (deckSurvey.ts): a source it knows, and a check only
+// whole — who, a day, and the deck it was made on; a part of one is none.
+export function normalizeDeckSurvey(value: unknown): DeckSurvey | undefined {
+  if (!isRecord(value)) return undefined
+  const v = value as Record<string, unknown>
+  const source = v.source === 'drawing' || v.source === 'measured' || v.source === 'none' ? v.source : undefined
+  const by = toOptionalString(v.confirmedBy)?.trim()
+  const at = typeof v.confirmedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.confirmedAt) ? v.confirmedAt : undefined
+  const snapshot = normalizeSurveySnapshot(v.snapshot)
+  const checked = by && at && snapshot ? { confirmedBy: by, confirmedAt: at, snapshot } : {}
+  return source || 'snapshot' in checked ? { ...(source ? { source } : {}), ...checked } : undefined
+}
+
+function normalizeSurveySnapshot(value: unknown): DeckSurveySnapshot | undefined {
+  if (!isRecord(value)) return undefined
+  const v = value as Record<string, unknown>
+  const width = finiteOrUndefined(v.width)
+  const length = finiteOrUndefined(v.length)
+  if (width === undefined || length === undefined || typeof v.forward !== 'boolean' || !Array.isArray(v.zones)) return undefined
+  const zones: DeckSurveySnapshot['zones'] = []
+  for (const raw of v.zones) {
+    if (!isRecord(raw)) return undefined
+    const z = raw as Record<string, unknown>
+    const nums = [z.x, z.y, z.width, z.length].map(finiteOrUndefined)
+    if (nums.some((n) => n === undefined) || typeof z.shapeType !== 'string' || !RESTRICTION_ZONE_SHAPES.has(z.shapeType)) return undefined
+    const [x, y, w, l] = nums as number[]
+    zones.push({
+      shapeType: z.shapeType as RestrictionZoneShape,
+      ...(isObstacleKind(z.kind) ? { kind: z.kind } : {}),
+      x,
+      y,
+      width: w,
+      length: l,
+      ...(normalizeOutline(z.outline) ? { outline: normalizeOutline(z.outline) } : {}),
+      ...(finiteOrUndefined(z.height) !== undefined ? { height: finiteOrUndefined(z.height) } : {}),
+      ...(finiteOrUndefined(z.margin) ? { margin: finiteOrUndefined(z.margin) } : {}),
+    })
+  }
+  return { width, length, forward: v.forward, ...(normalizeOutline(v.outline) ? { outline: normalizeOutline(v.outline) } : {}), zones }
 }
 
 // A composition array is only ever valid as a whole — a single bad segment
@@ -1198,6 +1247,7 @@ export function normalizeProject(p: Partial<Project>): Project {
       powerSockets: normalizePowerSockets(p.deck?.powerSockets),
       annotations: normalizeAnnotations(p.deck?.annotations),
       restrictionZones: normalizeRestrictionZones(p.deck?.restrictionZones),
+      survey: normalizeDeckSurvey(p.deck?.survey),
       backgroundImage: toOptionalString(p.deck?.backgroundImage),
       backgroundImageOpacity: toFiniteNonNegative(p.deck?.backgroundImageOpacity, 0.5),
       backgroundImageRect: normalizeBackgroundImageRect(p.deck?.backgroundImageRect),

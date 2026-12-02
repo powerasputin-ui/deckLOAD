@@ -439,6 +439,11 @@ export interface DeckAnnotation {
 // over deriving from the bbox when one is present.
 export type RestrictionZoneShape = 'rect' | 'triangle' | 'oval' | 'diamond' | 'custom'
 
+// What an obstacle is (spec 2026-12-02): it sets the keep-clear distance an
+// obstacle starts with (obstacles.ts) and how the 3D view draws it. An
+// obstacle drawn before kinds has none: «прочее».
+export type ObstacleKind = 'crane' | 'ladder' | 'hatch' | 'vent' | 'bollard' | 'passage' | 'other'
+
 export interface RestrictionZone {
   id: string
   name: string
@@ -448,6 +453,13 @@ export interface RestrictionZone {
   width: number
   length: number
   outline?: { x: number; y: number }[] // world coords, only for shapeType 'custom'
+  kind?: ObstacleKind
+  // Its height above the deck, in the deck's unit; unset — not given.
+  height?: number
+  // How far cargo keeps from it, every way, in the deck's unit: the zone
+  // grown by the square [−margin, margin]² (zoneKeepClearPieces) — in the
+  // packer, every drag, click and check alike. Unset — none.
+  margin?: number
 }
 
 // The zone's silhouette in world (deck) coordinates. For 'custom' zones with
@@ -1644,9 +1656,7 @@ export function packDeck(
   // tier as the deck outline itself — reserved before pinned stacks, via the
   // exact same placeRect mechanism, so the free-cell search never offers
   // that space to algorithmically-placed cargo either.
-  const zoneExclusionRects: Rect[] = restrictionZones.flatMap((z) =>
-    polygonInsideRects(restrictionZonePolygon(z), safeDeckWidth, safeDeckLength)
-  )
+  const zoneExclusionRects: Rect[] = restrictionZones.flatMap((z) => restrictionZoneSlabs(z, safeDeckWidth, safeDeckLength))
   for (const rect of zoneExclusionRects) {
     placeRect(rect, freeRects)
   }
@@ -2904,22 +2914,118 @@ export function lashingPointExclusionRects(
   return points.map((p) => ({ x: p.x - r, y: p.y - r, width: r * 2, length: r * 2 }))
 }
 
+// An obstacle's keep-clear distance: what it has, never below nothing.
+export function zoneMargin(z: { margin?: number }): number {
+  const m = z.margin
+  return typeof m === 'number' && Number.isFinite(m) && m > 0 ? m : 0
+}
+
+// The convex hull of points (monotone chain), counter-clockwise, without
+// repeated or collinear points.
+function convexHull(points: { x: number; y: number }[]): { x: number; y: number }[] {
+  const pts = [...points].sort((a, b) => a.x - b.x || a.y - b.y)
+  if (pts.length < 3) return pts
+  const cross = (o: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) =>
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+  const lower: { x: number; y: number }[] = []
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 1e-12) lower.pop()
+    lower.push(p)
+  }
+  const upper: { x: number; y: number }[] = []
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i]
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 1e-12) upper.pop()
+    upper.push(p)
+  }
+  return [...lower.slice(0, -1), ...upper.slice(0, -1)]
+}
+
+function isConvex(poly: { x: number; y: number }[]): boolean {
+  let sign = 0
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    const c = poly[(i + 2) % poly.length]
+    const z = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+    if (Math.abs(z) < 1e-12) continue
+    if (sign === 0) sign = Math.sign(z)
+    else if (Math.sign(z) !== sign) return false
+  }
+  return true
+}
+
+// Where cargo may not stand for an obstacle: the obstacle grown by its
+// keep-clear distance m every way — exactly the obstacle ⊕ the square
+// [−m, m]² (a Minkowski sum), as convex pieces. A convex obstacle (every
+// drawn shape; a hand-drawn one that happens to be) is one piece: the hull
+// of its corners moved by the square's. A concave one is itself and each of
+// its edges swept by the square: their union is the sum, and its notches
+// stay free (a hull of the whole would fill them). The first piece is the
+// obstacle itself when it has a margin, so a check can tell standing in it
+// from standing too near it.
+export function zoneKeepClearPieces(z: RestrictionZone): { x: number; y: number }[][] {
+  const poly = restrictionZonePolygon(z)
+  const m = zoneMargin(z)
+  if (m === 0 || poly.length < 3) return [poly]
+  const square = [
+    { x: -m, y: -m },
+    { x: m, y: -m },
+    { x: m, y: m },
+    { x: -m, y: m },
+  ]
+  const moved = (pts: { x: number; y: number }[]) => pts.flatMap((p) => square.map((d) => ({ x: p.x + d.x, y: p.y + d.y })))
+  if (z.shapeType !== 'custom' || isConvex(poly)) return [poly, convexHull(moved(poly))]
+  return [poly, ...poly.map((a, i) => convexHull(moved([a, poly[(i + 1) % poly.length]])))]
+}
+
+// The cells the packer keeps an obstacle's place with, its keep-clear
+// distance in: its own cells (polygonInsideRects, which cover it on the
+// safe side), each grown by the distance — they cover the grown obstacle.
+export function restrictionZoneSlabs(z: RestrictionZone, deckWidth: number, deckLength: number): Rect[] {
+  const m = zoneMargin(z)
+  const cells = polygonInsideRects(restrictionZonePolygon(z), deckWidth, deckLength)
+  return m === 0 ? cells : cells.map((r) => ({ x: r.x - m, y: r.y - m, width: r.width + 2 * m, height: r.height + 2 * m }))
+}
+
 // Restriction zones as collidesPrecisely-ready "others" — bbox + a LOCAL
 // (0,0)-origin outline (same convention as CargoItem.outline), so a
 // non-rectangular zone (triangle/oval/diamond) blocks by its true silhouette,
-// not just its bounding box.
-export function restrictionZoneExclusions(
-  zones: RestrictionZone[]
-): { id: string; name: string; x: number; y: number; width: number; length: number; outline: { x: number; y: number }[] }[] {
-  return zones.map((z) => ({
-    id: z.id,
-    name: z.name,
-    x: z.x,
-    y: z.y,
-    width: z.width,
-    length: z.length,
-    outline: restrictionZonePolygon(z).map((p) => ({ x: p.x - z.x, y: p.y - z.y })),
-  }))
+// not just its bounding box. An obstacle with a keep-clear distance is
+// several of them (zoneKeepClearPieces), each named as the obstacle;
+// `keepClear` marks the pieces that are only its distance.
+export function restrictionZoneExclusions(zones: RestrictionZone[]): {
+  id: string
+  name: string
+  x: number
+  y: number
+  width: number
+  length: number
+  outline: { x: number; y: number }[]
+  margin: number
+  keepClear: boolean
+}[] {
+  return zones.flatMap((z) => {
+    const margin = zoneMargin(z)
+    const pieces = zoneKeepClearPieces(z)
+    return pieces.map((piece, i) => {
+      const xs = piece.map((p) => p.x)
+      const ys = piece.map((p) => p.y)
+      const x = Math.min(...xs)
+      const y = Math.min(...ys)
+      return {
+        id: z.id,
+        name: z.name,
+        x,
+        y,
+        width: Math.max(...xs) - x,
+        length: Math.max(...ys) - y,
+        outline: piece.map((p) => ({ x: p.x - x, y: p.y - y })),
+        margin,
+        keepClear: margin > 0 && i > 0,
+      }
+    })
+  })
 }
 
 // Check whether a manual placement collides with any existing one.
@@ -3676,7 +3782,7 @@ function markManualConflicts(
   const outlineSlabs = usableOutline ? deckOutlineExclusionRects(usableOutline, deckWidth, deckLength) : []
   const zones = checks.restrictionZones ?? []
   const zonesExact = restrictionZoneExclusions(zones)
-  const zoneSlabs = zones.flatMap((z) => polygonInsideRects(restrictionZonePolygon(z), deckWidth, deckLength))
+  const zoneSlabs = zones.flatMap((z) => restrictionZoneSlabs(z, deckWidth, deckLength))
   // A rectangular deck: cargo stands within [pad, size - pad], as a drag
   // keeps it and the packer lays it out. (This once let the far side reach
   // further, to pass what the packer laid out over the side when the board

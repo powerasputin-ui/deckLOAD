@@ -132,6 +132,23 @@ describe('buildPlanDrawing', () => {
     expect(textOf(d, '!')).toBeDefined()
   })
 
+  // Spec 2026-12-02: the crew sees on paper where cargo may not stand for an
+  // obstacle, its keep-clear distance in.
+  it('draws an obstacle\'s keep-clear distance round it, dashed, only when it has one', () => {
+    const items = createDemoItems(genId)
+    const zone = { id: 'z1', name: 'Кран', shapeType: 'rect' as const, x: 5, y: 15, width: 2, length: 3, kind: 'crane' as const }
+    const dashed = (d: PlanDrawing) => d.shapes.filter((s) => s.kind === 'poly' && s.stroke?.dash?.join() === '3,2')
+    const none = draw({ ...DEMO_DECK, restrictionZones: [zone] } as DeckConfig, items, [])
+    expect(dashed(none)).toHaveLength(0)
+    const kept = draw({ ...DEMO_DECK, restrictionZones: [{ ...zone, margin: 0.5 }] } as DeckConfig, items, [])
+    const [edge] = dashed(kept) as Extract<PlanShape, { kind: 'poly' }>[]
+    // 3 m + 2 × 0.5 along the deck, at the drawing's scale.
+    const ys = edge.points.map((p) => p.y)
+    const xs = edge.points.map((p) => p.x)
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
+    expect(span / kept.scale).toBeCloseTo(4, 6)
+  })
+
   it('writes an area\'s own level on its label: above the deck with «+», below with «−»', () => {
     const deck = {
       ...DEMO_DECK,
