@@ -11,6 +11,7 @@ import type { RestrictionZoneShape } from '@/lib/packing'
 import { cn, fmtNumber } from '@/lib/utils'
 import { OBSTACLE_KINDS, OBSTACLE_KIND_LABEL, isObstacleKind, newTypedObstacle, obstacleCornerFor, obstacleKindOf, obstacleKindPatch, obstaclePosition } from '@/lib/obstacles'
 import { DECK_SURVEY_SOURCE_LABEL, deckSurveyLine, deckSurveyState } from '@/lib/deckSurvey'
+import { capitalised } from '@/lib/placementProblem'
 
 // Stable empty-array references for zustand selectors — a fresh `[]` every
 // selector call reads as "the snapshot changed" and re-renders forever.
@@ -235,9 +236,7 @@ function DeckSurveyBox() {
         className={cn('flex items-start gap-1.5 text-xs', state.status === 'confirmed' ? 'text-ok' : state.status === 'changed' ? 'text-warn' : 'text-ink-2')}
       >
         {state.status === 'confirmed' ? <ShieldCheck className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <ShieldAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-        <span>
-          {state.status === 'confirmed' ? 'Сверены' : 'Препятствия'} {state.status === 'confirmed' ? deckSurveyLine(state).replace(/^сверены /, '') : deckSurveyLine(state)}
-        </span>
+        <span>{capitalised(deckSurveyLine(state))}</span>
       </p>
       {state.status === 'confirmed' ? (
         <button type="button" onClick={clear} className="text-xs text-ink-2 underline underline-offset-4 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

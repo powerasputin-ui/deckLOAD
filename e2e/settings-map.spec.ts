@@ -162,7 +162,9 @@ test('A.11: the numbers — the status line, the trip\'s summary, the checks', a
     await expect(page.getByTestId('trip-summary').getByText(term, { exact: true })).toBeVisible()
   }
   await openSection(page, 'Проверки')
-  await expect(page.getByRole('list', { name: 'Список проверок' }).locator('[data-check]')).toHaveCount(6)
+  await expect(page.getByRole('list', { name: 'Список проверок' }).locator('[data-check]')).toHaveCount(7)
+  // The deck's obstacles, not checked against the deck: «—», never ✓.
+  await expect(page.locator('[data-check="deck-survey"]')).toHaveAttribute('data-check-status', 'none')
 })
 
 test('A.12: the canvas — its tools, the photo in «Судно», the right-click, the stack\'s actions', async ({ page }) => {
