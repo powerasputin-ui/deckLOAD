@@ -44,6 +44,7 @@ import { autoPlacementKey } from './stackSelection'
 import { cornerMarksFit } from './stackMarks'
 import { UNIT_LABEL, type Unit } from './units'
 import { fmtNumber } from './utils'
+import { craneLabel, cranesOf, reachOf, type Crane } from './cranes'
 
 export type Pt = { x: number; y: number }
 export interface Stroke {
@@ -313,6 +314,13 @@ export function buildPlanDrawing(input: PlanDrawingInput): PlanDrawing {
     shapes.push({ kind: 'poly', points: restrictionZonePolygon(zone).map((p) => at(p.x, p.y)), stroke: { color: INK_2, width: 0.9, dash: [6, 3] } })
   }
 
+  // The cranes' reach (cranes.ts): over the cargo, as the screen has it.
+  for (const c of cranesOf(deck.restrictionZones)) {
+    const zone = deck.restrictionZones!.find((z) => z.id === c.id)!
+    const pedestal = boundsOf(restrictionZonePolygon(zone).map((p) => at(p.x, p.y)))
+    shapes.push(...craneReachShapes(c, at(c.x, c.y), k, box, deck.unit, taken, pedestal, !input.obstacleNumbers))
+  }
+
   // Zone and obstacle names over the cargo, on a white ground, where they fit.
   zones.forEach((z, i) => {
     const r = rectOf(z)
@@ -346,6 +354,52 @@ export function buildPlanDrawing(input: PlanDrawingInput): PlanDrawing {
 }
 
 type Box = { x: number; y: number; w: number; h: number }
+
+// A crane's greatest radius on paper, on the deck only: dashed by hand — a
+// dash cut at the deck's edge by a clip would lose its pattern — and what
+// it lifts written by the crane — below it, above, right or left — clear of
+// the labels: a rig's crane often reaches past the whole deck, its round
+// nowhere on it.
+function craneReachShapes(c: Crane, centre: Pt, k: number, deck: Box, unit: Unit, taken: Box[], pedestal: Box, named: boolean): PlanShape[] {
+  const reach = reachOf(c)
+  if (!(reach.max > 0)) return []
+  const onDeck = (p: Pt) => p.x >= deck.x - 0.01 && p.x <= deck.x + deck.w + 0.01 && p.y >= deck.y - 0.01 && p.y <= deck.y + deck.h + 0.01
+  const shapes: PlanShape[] = []
+  // Its greatest radius dashed, its least — nearer it doesn't set cargo
+  // down — dotted.
+  const round = (radius: number, dash: number, gap: number, width: number) => {
+    const r = radius * k
+    const steps = Math.max(24, Math.ceil((2 * Math.PI * r) / (dash + gap)))
+    const step = (2 * Math.PI) / steps
+    const pointAt = (a: number): Pt => ({ x: centre.x + r * Math.cos(a), y: centre.y + r * Math.sin(a) })
+    for (let i = 0; i < steps; i++) {
+      const from = pointAt(i * step)
+      const to = pointAt(i * step + (step * dash) / (dash + gap))
+      if (onDeck(from) && onDeck(to)) shapes.push({ kind: 'line', from, to, stroke: { color: INK_2, width } })
+    }
+  }
+  round(reach.max, 5, 3, 0.9)
+  if (reach.min > 0) round(reach.min, 1.2, 2.4, 0.6)
+  const text = craneLabel(c, UNIT_LABEL[unit], named)
+  const w = estimateTextWidth(text, 7) + 4
+  const mid = pedestal.x + pedestal.w / 2
+  const middle = pedestal.y + pedestal.h / 2 - 4.5
+  const spots = [
+    { x: mid - w / 2, y: pedestal.y + pedestal.h + 1, w, h: 9 },
+    { x: mid - w / 2, y: pedestal.y - 10, w, h: 9 },
+    { x: pedestal.x + pedestal.w + 2, y: middle, w, h: 9 },
+    { x: pedestal.x - w - 2, y: middle, w, h: 9 },
+  ]
+  const spot = spots.find(
+    (b) => b.x >= deck.x && b.x + b.w <= deck.x + deck.w && b.y >= deck.y && b.y + b.h <= deck.y + deck.h && !taken.some((t) => overlaps(t, b))
+  )
+  if (spot) {
+    shapes.push({ kind: 'rect', ...spot, fill: WHITE })
+    shapes.push({ kind: 'text', x: spot.x + w / 2, y: spot.y + 4.5, text, size: 7, color: INK_2, anchor: 'middle' })
+    taken.push(spot)
+  }
+  return shapes
+}
 
 const boundsOf = (points: Pt[]): Box => {
   const xs = points.map((p) => p.x)

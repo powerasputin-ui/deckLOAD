@@ -24,6 +24,8 @@ export function deckForVessel(tpl: VesselTemplate, current: DeckConfig): DeckCon
     ...(z.outline ? { outline: z.outline.map(point) } : {}),
     ...(z.height !== undefined ? { height: len(z.height) } : {}),
     ...(z.margin !== undefined ? { margin: len(z.margin) } : {}),
+    // A crane's chart: its radii are lengths, its loads tonnes.
+    ...(z.liftChart ? { liftChart: z.liftChart.map((r) => ({ ...r, radius: len(r.radius) })) } : {}),
   })
   return {
     // The library entry says what the deck is of: a vessel, or a platform

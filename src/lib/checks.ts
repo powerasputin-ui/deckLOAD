@@ -16,10 +16,11 @@ import type { VesselStepId } from './vesselSteps'
 import type { SemiSubCheckId, SemiSubResult } from './semiSub'
 import type { JackUpCheckId, JackUpResult } from './jackUp'
 import { deckSurveyLine, type DeckSurveyState } from './deckSurvey'
+import { fmtLiftT } from './cranes'
 
 export type CheckStatus = 'ok' | 'warn' | 'error' | 'none'
 
-export type CheckId = 'capacity' | 'deck-weight' | 'zones' | 'deck-survey' | 'separation' | 'lashing' | 'stability' | 'attention' | SemiSubCheckId | JackUpCheckId
+export type CheckId = 'capacity' | 'deck-weight' | 'zones' | 'deck-survey' | 'cranes' | 'separation' | 'lashing' | 'stability' | 'attention' | SemiSubCheckId | JackUpCheckId
 
 export interface Check {
   id: CheckId
@@ -95,6 +96,13 @@ export interface TripFindings {
   // …and off it.
   rejectedPins: { recordId: string; name: string; reason: string }[]
   quarantined: { recordId: string; name: string }[]
+  // Stacks no crane lifts where they stand (cranes.ts): the heaviest unit
+  // with the rigging, t, against the crane that comes nearest to lifting
+  // it — the radius to it, in the deck's unit, and what it takes there
+  // (null: out of its reach); and stacks with a unit of no weight given,
+  // whose lift isn't checked.
+  craneShort?: { stack: StackRef; hookT: number; crane: string; radius: number; swl: number | null; reach: { min: number; max: number } }[]
+  craneUnweighed?: StackRef[]
 }
 
 export interface PlanFacts {
@@ -131,6 +139,11 @@ export interface PlanFacts {
     // under them isn't held to a height (spec 2026-12-09).
     noRoom?: string[]
   }
+  // The deck's cranes (cranes.ts, spec 2026-12-02 §5) — when one has a load
+  // chart, or on a platform, where cargo comes aboard by crane: how many
+  // have a chart; those with none, and those with one but no rigging given,
+  // by name.
+  cranes?: { charted: number; uncharted: string[]; noRigging: string[] }
   lashing: {
     // Stacks with lashing points attached, and those of them short of
     // securing: the force balance fails, or fewer points than the required
@@ -258,6 +271,33 @@ export function buildChecks(f: PlanFacts): Check[] {
       status: state.status !== 'confirmed' ? 'none' : roomMissing ? 'warn' : 'ok',
       detail: upperFirst(state.status === 'confirmed' && roomMissing ? roomMissing : deckSurveyLine(state)),
     })
+  }
+
+  // Краны: with a load chart given, a stack no crane lifts where it stands
+  // is an error; no rigging given, or cargo with no weight, a warning — the
+  // lift is worked out short. A platform's crane with no chart leaves it
+  // unchecked («—»): its cargo comes aboard by crane. A crane drawn with no
+  // chart, besides one with, only narrows where cargo goes.
+  if (f.cranes) {
+    const base = { id: 'cranes' as const, title: 'Краны', target: 'vessel' as const, targetStep: 'obstacles' as const }
+    const { charted, noRigging } = f.cranes
+    const short = tripsWhere((t) => (t.found?.craneShort?.length ?? 0) > 0)
+    const unweighed = Math.max(0, ...f.trips.map((t) => t.found?.craneUnweighed?.length ?? 0))
+    if (charted === 0) checks.push({ ...base, status: 'none', detail: 'Не задана грузоподъёмность по вылету — подъём не проверен' })
+    else if (short.length > 0) {
+      const most = Math.max(...f.trips.map((t) => t.found?.craneShort?.length ?? 0))
+      checks.push({ ...base, status: 'error', detail: `Кран не поднимет: ${most} ${stacksWord(most)}${onTrips(short)}` })
+    } else {
+      const parts = [
+        noRigging.length > 0 && `не задан вес такелажа: ${quotedNames(noRigging)}`,
+        unweighed > 0 && `вес не задан: ${unweighed} ${stacksWord(unweighed)}`,
+      ].filter((p): p is string => !!p)
+      checks.push(
+        parts.length > 0
+          ? { ...base, status: 'warn', detail: upperFirst(parts.join(' · ')) }
+          : { ...base, status: 'ok', detail: 'Все штабели в грузоподъёмности кранов' }
+      )
+    }
   }
 
   // Сепарация.
@@ -458,6 +498,20 @@ export function checkDetails(f: PlanFacts, id: CheckId): CheckDetails {
         for (const d of found?.dangerousGoods ?? [])
           add(i, 'warn', `«${d.name}»: опасный груз — крепление и сегрегация по IMDG Code`, d)
         break
+      case 'cranes':
+        for (const c of found?.craneShort ?? []) {
+          const where = `«${c.crane}» на вылете ${fmtNumber(c.radius)} ${unit}`
+          add(
+            i,
+            'error',
+            c.swl === null
+              ? `«${c.stack.name}»: вне досягаемости — ${where}, достаёт от ${fmtNumber(c.reach.min)} до ${fmtNumber(c.reach.max)} ${unit}`
+              : `«${c.stack.name}»: подъём ${fmtLiftT(c.hookT)} т, ${where} берёт ${fmtLiftT(c.swl)} т`,
+            c.stack
+          )
+        }
+        for (const s of found?.craneUnweighed ?? []) add(i, 'warn', `«${s.name}»: вес не задан — подъём не проверен`, s)
+        break
       case 'attention':
         for (const q of found?.quarantined ?? []) {
           add(i, 'error', `«${q.name}»: данные штабеля повреждены, на палубе его нет`)
@@ -488,10 +542,29 @@ export function checkDetails(f: PlanFacts, id: CheckId): CheckDetails {
     if (d.noHeight > 0) lines.push({ status: 'info', text: `Без высоты: ${d.noHeight}` })
     for (const name of d.noRoom ?? []) lines.push({ status: 'warn', text: `«${name}»: не задан просвет — высота груза под ним не проверяется` })
   }
+  // The deck's cranes, not a trip's: what they leave unsaid.
+  if (id === 'cranes' && f.cranes) {
+    for (const name of f.cranes.noRigging) lines.push({ status: 'warn', text: `«${name}»: не задан вес такелажа — подъём считается без него` })
+    // With another crane's chart, one without only narrows where cargo goes;
+    // with none, nothing is lifted by the plan.
+    for (const name of f.cranes.uncharted)
+      lines.push({
+        status: 'info',
+        text:
+          f.cranes.charted > 0
+            ? `«${name}»: нет таблицы грузоподъёмности — груз ставится только в зону кранов с таблицей`
+            : `«${name}»: не задана грузоподъёмность по вылету`,
+      })
+  }
   // The cargo itself, not a trip's: what fits nowhere, or waits to be placed.
   if (id === 'capacity')
     lines.unshift(...(f.unfit ?? []).map((u) => ({ status: f.mode === 'auto' ? ('error' as const) : ('warn' as const), text: `«${u.name}»: ${lowerFirst(u.reason)}` })))
   return { lines, stacks }
+}
+
+// «A», «B» и ещё 2.
+function quotedNames(names: readonly string[]): string {
+  return names.length > 2 ? `«${names[0]}», «${names[1]}» и ещё ${names.length - 2}` : names.map((n) => `«${n}»`).join(', ')
 }
 
 function lowerFirst(text: string): string {

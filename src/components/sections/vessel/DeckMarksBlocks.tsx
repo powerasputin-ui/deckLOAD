@@ -7,7 +7,9 @@ import { NumberField } from '@/components/calculator/NumberField'
 import { TextField } from '@/components/calculator/TextField'
 import { Input } from '@/components/ui/input'
 import { useCalculator, UNIT_LABEL } from '@/store/calculator'
-import { isOverheadZone, type RestrictionZoneShape } from '@/lib/packing'
+import { isOverheadZone, type RestrictionZone, type RestrictionZoneShape } from '@/lib/packing'
+import { ValueTable } from '@/components/stability/ValueTable'
+import { isCraneZone, type LiftRating } from '@/lib/cranes'
 import { cn, fmtNumber } from '@/lib/utils'
 import { OBSTACLE_KINDS, OBSTACLE_KIND_LABEL, isObstacleKind, newTypedObstacle, obstacleCornerFor, obstacleKindOf, obstacleKindPatch, obstaclePosition } from '@/lib/obstacles'
 import { DECK_SURVEY_SOURCE_LABEL, deckSurveyLine, deckSurveyState } from '@/lib/deckSurvey'
@@ -200,12 +202,65 @@ export function ObstaclesBlock() {
                   )}
                   {u}
                 </div>
+                {isCraneZone(z) && <CraneChart zone={z} unitLabel={u} />}
               </li>
             )
           })}
         </ul>
       )}
     </PanelBlock>
+  )
+}
+
+// A crane's load chart and rigging (cranes.ts): with a chart, cargo goes
+// only where a crane lifts it, and «Проверки» says of each stack whether it
+// does. Lines are kept as typed; a new or pasted one goes in by radius.
+function CraneChart({ zone: z, unitLabel: u }: { zone: RestrictionZone; unitLabel: string }) {
+  const updateZone = useCalculator((s) => s.updateRestrictionZone)
+  const chart = z.liftChart ?? []
+  const set = (lines: LiftRating[]) => updateZone(z.id, { liftChart: lines.length > 0 ? lines : undefined })
+  const byRadius = (lines: LiftRating[]) => [...lines].sort((a, b) => a.radius - b.radius)
+  return (
+    <div className="space-y-1.5 pl-5" data-crane-chart={z.id}>
+      <p className="text-xs text-ink-2">
+        Грузоподъёмность по вылету — из таблицы крана, для подъёма с судна при расчётной волне. Вылет — от центра препятствия (ось
+        поворота) до центра груза. Первая строка — наименьший вылет: ближе кран груз не ставит. Между строками берётся меньшая
+        грузоподъёмность.
+      </p>
+      <ValueTable
+        label={`Грузоподъёмность «${z.name}»`}
+        columns={[
+          { key: 'radius', label: 'Вылет', unit: u, min: 0 },
+          { key: 'swl', label: 'Грузоподъёмность', unit: 'т', min: 0 },
+        ]}
+        rows={chart.map((r) => [r.radius, r.swl])}
+        onChange={(row, column, value) => {
+          if (typeof value !== 'number') return
+          set(chart.map((r, i) => (i !== row ? r : column === 0 ? { ...r, radius: value } : { ...r, swl: value })))
+        }}
+        onAdd={([radius, swl]) => {
+          if (typeof radius === 'number' && typeof swl === 'number') set(byRadius([...chart, { radius, swl }]))
+        }}
+        onRemove={(row) => set(chart.filter((_, i) => i !== row))}
+        onPaste={(rows) => set(byRadius(rows.flatMap(([radius, swl]) => (typeof radius === 'number' && typeof swl === 'number' ? [{ radius, swl }] : []))))}
+        pasteHint="Строка на строку таблицы крана: вылет и грузоподъёмность, два столбца — для одной высоты волны."
+        addLabel="Строка"
+        emptyText="Таблицы нет — кран только препятствие, подъём не проверяется."
+      />
+      <div className="flex flex-wrap items-center gap-1 text-xs text-ink-2">
+        вес такелажа
+        <NumberField
+          aria-label={`Вес такелажа «${z.name}», т`}
+          value={z.rigging}
+          min={0}
+          placeholder="—"
+          onCommit={(v) => updateZone(z.id, { rigging: v })}
+          onClear={() => updateZone(z.id, { rigging: undefined })}
+          className="h-7 w-14 px-1.5 text-right text-xs tabular-nums"
+        />
+        т (стропы, скобы, траверса)
+      </div>
+    </div>
   )
 }
 

@@ -6,6 +6,7 @@
 import type { PlatformStatus } from './objectKind'
 import type { PipeNestSpec } from './pipeNest'
 import { type Unit, toMeters, convertLength } from './units'
+import { craneCandidates, cranesOf, fmtLiftT, liftReachOf, liftsAt, maxSwl, type Crane, type LiftRating } from './cranes'
 // Value-level import from placementComposition.ts, which only imports TYPES
 // back from this file (`import type {...} from './packing'`) — type-only
 // imports are erased at compile time, so this can never form a runtime
@@ -457,6 +458,11 @@ export interface RestrictionZone {
   // Its height above the deck, in the deck's unit; unset — not given. Of an
   // obstacle over the deck (kind 'overhead'), the room under it.
   height?: number
+  // A crane's (kind 'crane', cranes.ts): its load chart — the safe working
+  // load, t, at each radius, in the deck's unit — and what its rigging
+  // weighs, t (unset — not given).
+  liftChart?: LiftRating[]
+  rigging?: number
   // How far cargo keeps from it, every way, in the deck's unit: the zone
   // grown by the square [−margin, margin]² (zoneKeepClearPieces) — in the
   // packer, every drag, click and check alike. Unset — none.
@@ -1684,6 +1690,9 @@ export function packDeck(
   // Obstacles over the deck: they take no deck, they bound a stack's height
   // under them (overheadOver).
   const overheads = restrictionZones.filter(isOverheadZone)
+  // The cranes with a load chart (cranes.ts): with one, cargo stands only
+  // where a crane lifts a unit of it (spec 2026-12-02, section 5).
+  const cranes: Crane[] = cranesOf(restrictionZones)
   for (const rect of zoneExclusionRects) {
     placeRect(rect, freeRects)
   }
@@ -2033,7 +2042,21 @@ export function packDeck(
         return 0
     }
   }
-  stacks.sort(stackCmp)
+  // With cranes, the units they restrict go first, the most restricted
+  // first: a lighter stack standing near a crane first could leave a heavy
+  // one nowhere it is lifted. The rest keep the strategy's order.
+  if (cranes.length > 0) {
+    const reach = new Map<string, number>()
+    const reachOf = (s: Stack) => {
+      let r = reach.get(s.item.id)
+      if (r === undefined) {
+        r = liftReachOf(cranes, Math.max(0, toFinite(s.item.weight ?? 0, 0)) / 1000)
+        reach.set(s.item.id, r)
+      }
+      return r
+    }
+    stacks.sort((a, b) => reachOf(a) - reachOf(b) || stackCmp(a, b))
+  } else stacks.sort(stackCmp)
 
   let stackIdx = 0
 
@@ -2054,8 +2077,29 @@ export function packDeck(
       // Units higher than the room under an obstacle over the deck, and which.
       tooTall: number
       tooTallUnder?: string
+      // Units no crane lifts anywhere (their lift, t, over the most any lifts),
+      // and units with deck free only where no crane lifts them.
+      craneTooHeavy: number
+      craneHookT?: number
+      craneMaxSwl?: number
+      craneOut: number
     }
   >()
+  const statOf = (item: CargoItem) =>
+    unplacedStats.get(item.id) ?? {
+      id: item.id,
+      name: item.name,
+      width: item.width,
+      length: item.length,
+      oversized: 0,
+      noSpace: 0,
+      leftover: 0,
+      separation: 0,
+      overCapacity: 0,
+      tooTall: 0,
+      craneTooHeavy: 0,
+      craneOut: 0,
+    }
 
   // Load-zone weight tracking — SOFT preference (see PackOptions.loadZones's
   // doc comment): converted once to real metres up front (same pattern as
@@ -2133,18 +2177,7 @@ export function packDeck(
       item.allowRotation && cellWRot <= uw && cellLRot <= ul
     if (!fitsNormal && !fitsRotated) {
       const r = perItemRemaining.get(item.id)!
-      const stat = unplacedStats.get(item.id) ?? {
-        id: item.id,
-        name: item.name,
-        width: item.width,
-        length: item.length,
-        oversized: 0,
-        noSpace: 0,
-        leftover: 0,
-        separation: 0,
-        overCapacity: 0,
-        tooTall: 0,
-      }
+      const stat = statOf(item)
       stat.oversized += r
       unplacedStats.set(item.id, stat)
       perItemRemaining.set(item.id, 0)
@@ -2160,18 +2193,7 @@ export function packDeck(
     // the budget, so this must not abort the whole placement run.
     let stackWeightKg = (item.weight ?? 0) * unitsInStack
     if (maxTotalWeightKg !== undefined && runningTotalWeightKg + stackWeightKg > maxTotalWeightKg) {
-      const stat = unplacedStats.get(item.id) ?? {
-        id: item.id,
-        name: item.name,
-        width: item.width,
-        length: item.length,
-        oversized: 0,
-        noSpace: 0,
-        leftover: 0,
-        separation: 0,
-        overCapacity: 0,
-        tooTall: 0,
-      }
+      const stat = statOf(item)
       stat.overCapacity += unitsInStack
       unplacedStats.set(item.id, stat)
       perItemRemaining.set(item.id, perItemRemaining.get(item.id)! - unitsInStack)
@@ -2195,16 +2217,48 @@ export function packDeck(
       const l = rotated ? item.width : item.length
       return { x: node.x + (node.width - w) / 2, y: node.y + (node.height - l) / 2, width: w, length: l }
     }
-    const accept =
+    const underRoom =
       overheads.length > 0 && stackHeightNow > 0
         ? (node: Rect, rotated: boolean) => {
             const over = overheadOver(footprintAt(node, rotated), overheads)
             return !over || stackHeightNow <= over.room + 1e-9
           }
         : undefined
-    const searchRects = accept ? withOverheadSplits(freeRects, overheads) : freeRects
+    // Cranes (spec 2026-12-02 §5): with a crane's load chart given, a unit
+    // goes only where a crane lifts it — the unit and the rigging within the
+    // chart at the radius to the unit's centre. A unit no crane lifts at any
+    // radius is «кран не поднимет», wherever the deck is free.
+    const unitT = Math.max(0, toFinite(item.weight ?? 0, 0)) / 1000
+    if (cranes.length > 0 && cranes.every((c) => unitT + (c.rigging ?? 0) > maxSwl(c) + 1e-9)) {
+      const strongest = cranes.reduce((a, c) => (maxSwl(c) - (c.rigging ?? 0) > maxSwl(a) - (a.rigging ?? 0) ? c : a))
+      const r = perItemRemaining.get(item.id)!
+      const stat = statOf(item)
+      stat.craneTooHeavy += r
+      stat.craneHookT = unitT + (strongest.rigging ?? 0)
+      stat.craneMaxSwl = maxSwl(strongest)
+      unplacedStats.set(item.id, stat)
+      perItemRemaining.set(item.id, 0)
+      continue
+    }
+    const lifted =
+      cranes.length > 0
+        ? (node: Rect) => liftsAt(cranes, { x: node.x + node.width / 2, y: node.y + node.height / 2 }, unitT)
+        : undefined
+    const accept =
+      lifted && underRoom
+        ? (node: Rect, rotated: boolean) => lifted(node) && underRoom(node, rotated)
+        : (lifted ?? underRoom)
+    let searchRects = underRoom ? withOverheadSplits(freeRects, overheads) : freeRects
     let bestFitPos = findPosition(searchRects, cellW, cellL, item.allowRotation, accept)
-    if (!bestFitPos && accept) {
+    if (!bestFitPos && lifted) {
+      // MaxRects tries a free rect's corner only, which can be out of reach
+      // while the rect's far side is under the hook: the cell set in each
+      // free rect where a crane reaches it, too.
+      const cells: [number, number][] = item.allowRotation ? [[cellW, cellL], [cellL, cellW]] : [[cellW, cellL]]
+      searchRects = [...searchRects, ...craneCandidates(searchRects, cranes, unitT, cells)]
+      bestFitPos = findPosition(searchRects, cellW, cellL, item.allowRotation, accept)
+    }
+    if (!bestFitPos && underRoom) {
       // The highest stack of it that stands somewhere: under the roomiest
       // obstacle left, when the only free deck is under them.
       for (let fewer = unitsInStack - 1; fewer >= 1 && !bestFitPos; fewer--) {
@@ -2216,25 +2270,20 @@ export function packDeck(
           stackWeightKg = (item.weight ?? 0) * fewer
         }
       }
-      // Not one tier of it under any: «выше просвета» there, and why.
-      const anywhere = bestFitPos ? null : findPosition(searchRects, cellW, cellL, item.allowRotation)
-      const over = anywhere ? overheadOver(footprintAt(anywhere.node, anywhere.rotated), overheads) : null
-      if (over) {
+    }
+    if (!bestFitPos && accept) {
+      // Free deck for it, but not one tier of it where a crane lifts it and
+      // the room over it takes it: which of the two, so the reason says.
+      const anywhere = findPosition(searchRects, cellW, cellL, item.allowRotation)
+      const inReach = anywhere && lifted ? findPosition(searchRects, cellW, cellL, item.allowRotation, lifted) : anywhere
+      const over = inReach ? overheadOver(footprintAt(inReach.node, inReach.rotated), overheads) : null
+      if (anywhere && (!inReach || over)) {
         const r = perItemRemaining.get(item.id)!
-        const stat = unplacedStats.get(item.id) ?? {
-          id: item.id,
-          name: item.name,
-          width: item.width,
-          length: item.length,
-          oversized: 0,
-          noSpace: 0,
-          leftover: 0,
-          separation: 0,
-          overCapacity: 0,
-          tooTall: 0,
-        }
-        stat.tooTall += r
-        stat.tooTallUnder = over.zone.name
+        const stat = statOf(item)
+        if (over) {
+          stat.tooTall += r
+          stat.tooTallUnder = over.zone.name
+        } else stat.craneOut += r
         unplacedStats.set(item.id, stat)
         perItemRemaining.set(item.id, 0)
         continue
@@ -2264,18 +2313,7 @@ export function packDeck(
     }
     if (!pos) {
       const r = perItemRemaining.get(item.id)!
-      const stat = unplacedStats.get(item.id) ?? {
-        id: item.id,
-        name: item.name,
-        width: item.width,
-        length: item.length,
-        oversized: 0,
-        noSpace: 0,
-        leftover: 0,
-        separation: 0,
-        overCapacity: 0,
-        tooTall: 0,
-      }
+      const stat = statOf(item)
       stat.noSpace += r
       unplacedStats.set(item.id, stat)
       perItemRemaining.set(item.id, 0)
@@ -2319,18 +2357,7 @@ export function packDeck(
         separationRules
       )
     ) {
-      const stat = unplacedStats.get(item.id) ?? {
-        id: item.id,
-        name: item.name,
-        width: item.width,
-        length: item.length,
-        oversized: 0,
-        noSpace: 0,
-        leftover: 0,
-        separation: 0,
-        overCapacity: 0,
-        tooTall: 0,
-      }
+      const stat = statOf(item)
       stat.separation += unitsInStack
       unplacedStats.set(item.id, stat)
       perItemRemaining.set(item.id, perItemRemaining.get(item.id)! - unitsInStack)
@@ -2372,18 +2399,7 @@ export function packDeck(
   for (const item of items) {
     const remaining = perItemRemaining.get(item.id) ?? 0
     if (remaining > 0) {
-      const stat = unplacedStats.get(item.id) ?? {
-        id: item.id,
-        name: item.name,
-        width: item.width,
-        length: item.length,
-        oversized: 0,
-        noSpace: 0,
-        leftover: 0,
-        separation: 0,
-        overCapacity: 0,
-        tooTall: 0,
-      }
+      const stat = statOf(item)
       stat.leftover += remaining
       unplacedStats.set(item.id, stat)
     }
@@ -2397,6 +2413,11 @@ export function packDeck(
     if (stat.separation > 0) reasons.push(`Нарушает сепарацию груза (${stat.separation} ед.)`)
     if (stat.overCapacity > 0) reasons.push(`Превышен лимит веса судна (${stat.overCapacity} ед.)`)
     if (stat.tooTall > 0) reasons.push(`Выше просвета под «${stat.tooTallUnder}» (${stat.tooTall} ед.)`)
+    if (stat.craneTooHeavy > 0)
+      reasons.push(
+        `Кран не поднимет: подъём ${fmtLiftT(stat.craneHookT ?? 0)} т, наибольшая грузоподъёмность ${fmtLiftT(stat.craneMaxSwl ?? 0)} т (${stat.craneTooHeavy} ед.)`
+      )
+    if (stat.craneOut > 0) reasons.push(`Нет места там, где кран поднимет этот вес (${stat.craneOut} ед.)`)
     if (stat.leftover > 0) reasons.push(`Не вместилось (${stat.leftover} ед.)`)
     result.unplaced.push({
       itemId: stat.id,

@@ -3,6 +3,7 @@ import { v4 as uuid } from 'uuid'
 import { toast } from 'sonner'
 import type { CargoItem, CargoShape, ManualPlacement, SortStrategy, PinnedPlacement, SeparationRule, VesselMotionPreset, RestrictionZoneShape, StabilityOverride, ClearanceMargin, WireRopeType, AnnotationKind, LashingDeviceType, CompositionSegment } from '@/lib/packing'
 import { WIRE_ROPE_SPECS, LASHING_DEVICES } from '@/lib/packing'
+import type { LiftRating } from '@/lib/cranes'
 import type { PipeNestSpec } from '@/lib/pipeNest'
 import type { VesselStabilityData, DeckShipFrameInput, KNCrossCurves, VariableWeightItem, StabilityLimit } from '@/lib/stability'
 import type { AppliedVessel } from '@/lib/vesselLibrary'
@@ -836,9 +837,24 @@ function normalizeRestrictionZones(value: unknown): DeckConfig['restrictionZones
       ...(isObstacleKind(zone.kind) ? { kind: zone.kind } : {}),
       ...(toOptionalNonNegative(zone.height) !== undefined ? { height: toOptionalNonNegative(zone.height) } : {}),
       ...(toOptionalNonNegative(zone.margin) ? { margin: toOptionalNonNegative(zone.margin) } : {}),
+      // A crane's load chart and its rigging (cranes.ts): lines of numbers
+      // as typed, in their order; one of anything else is no line.
+      ...(normalizeLiftChart(zone.liftChart) ? { liftChart: normalizeLiftChart(zone.liftChart) } : {}),
+      ...(toOptionalNonNegative(zone.rigging) !== undefined ? { rigging: toOptionalNonNegative(zone.rigging) } : {}),
     }
   })
   return zones.length > 0 ? zones : undefined
+}
+
+function normalizeLiftChart(value: unknown): LiftRating[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const lines = value.flatMap((raw) => {
+    if (!isRecord(raw)) return []
+    const radius = toOptionalNonNegative((raw as Record<string, unknown>).radius)
+    const swl = toOptionalNonNegative((raw as Record<string, unknown>).swl)
+    return radius !== undefined && swl !== undefined ? [{ radius, swl }] : []
+  })
+  return lines.length > 0 ? lines : undefined
 }
 
 // The deck's survey (deckSurvey.ts): a source it knows, and a check only

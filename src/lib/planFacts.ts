@@ -36,6 +36,7 @@ import { autoPlacementKey } from './stackSelection'
 import type { PlanFacts, StackRef, TripFacts, TripFindings, TripStability } from './checks'
 import { deckSurveyState } from './deckSurvey'
 import { overheadsWithoutRoom } from './obstacles'
+import { cranesOf, cranesUnsaid, heaviestUnitT, isCraneZone, liftAt, reachOf } from './cranes'
 
 export interface PlanInput {
   mode: 'auto' | 'manual'
@@ -109,6 +110,7 @@ export function gatherPlanFacts(p: PlanInput): PlanFacts {
       noHeight: (deck.restrictionZones ?? []).filter((z) => z.height === undefined && z.kind !== 'passage' && z.kind !== 'overhead').length,
       noRoom: overheadsWithoutRoom(deck.restrictionZones).map((z) => z.name),
     },
+    cranes: cranesFacts(deck),
     lashing: {
       securedStacks: records.filter((r) => !isQuarantined(r) && lashingVerdict(r, deck, items) !== 'none').length,
       shortStacks: sum((f) => f.lashingShort.length),
@@ -199,7 +201,44 @@ function tripFindings(
       u.kind === 'pin' && u.pinId && pins.find((pin) => pin.id === u.pinId)?.locked ? [{ recordId: u.pinId, name: u.name, reason: u.reason }] : []
     ),
     quarantined: t.quarantined.map((q) => ({ recordId: q.id, name: q.name })),
+    ...craneFindings(t, deck, items, ref),
   }
+}
+
+// The deck's cranes as the check reads them: when one has a load chart, or
+// on a platform, whose cargo comes aboard by crane. A vessel's crane with no
+// chart is only an obstacle: the cargo may come by the port's cranes, or
+// the rig's.
+function cranesFacts(deck: DeckConfig): PlanFacts['cranes'] {
+  const charted = cranesOf(deck.restrictionZones).length
+  const drawn = (deck.restrictionZones ?? []).some(isCraneZone)
+  if (charted === 0 && !(drawn && isPlatform(deck))) return undefined
+  return { charted, ...cranesUnsaid(deck.restrictionZones) }
+}
+
+// Each stack's lift where it stands: its heaviest unit with the rigging, by
+// the crane that comes nearest to lifting it, to its middle.
+function craneFindings(
+  t: PackingResult,
+  deck: DeckConfig,
+  items: CargoItem[],
+  ref: (pl: { itemId: string; x: number; y: number; name: string }) => StackRef
+): Pick<TripFindings, 'craneShort' | 'craneUnweighed'> {
+  const cranes = cranesOf(deck.restrictionZones)
+  if (cranes.length === 0) return {}
+  const craneShort: NonNullable<TripFindings['craneShort']> = []
+  const craneUnweighed: StackRef[] = []
+  for (const pl of t.placed) {
+    const unitT = heaviestUnitT(pl, items)
+    if (unitT === undefined) {
+      craneUnweighed.push(ref(pl))
+      continue
+    }
+    const v = liftAt(cranes, { x: pl.x + pl.width / 2, y: pl.y + pl.length / 2 }, unitT)
+    if (v && !v.ok)
+      craneShort.push({ stack: ref(pl), hookT: v.hook, crane: v.crane.name, radius: v.radius, swl: v.swl, reach: reachOf(v.crane) })
+  }
+  return { craneShort, craneUnweighed }
 }
 
 // 10-foot units on a trip: every 10' catalogue cargo carries «10'» in its

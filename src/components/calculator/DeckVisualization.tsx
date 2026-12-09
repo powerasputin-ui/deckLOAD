@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState, useCallback, useEffect, forwardRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme } from '@/components/ThemeProvider'
+import { craneLabel, cranesOf, fmtLiftT, liftRing, reachOf } from '@/lib/cranes'
 import { THEME_TOKENS } from '@/lib/theme'
 import { deckCornerOfScreenCorner, deckDrawnMirrored, deckDrawnTransposed, footprintOutlineOnDrawing, hullSideEdges, scaleBarSteps, sideLabels, zoneLevelSuffix } from '@/lib/deckDrawing'
 import type { ObjectKind } from '@/lib/objectKind'
@@ -1218,6 +1219,20 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
   // ViewBox units per screen pixel: labels drawn on the deck are sized in
   // screen pixels (12 px), whatever the window and zoom.
   const labelPx = 1 / (screenPx * zoom)
+  // The cranes with a load chart (cranes.ts): their reach, what each lifts at
+  // its greatest radius, and — a stamp of a weight given armed — the round
+  // where one unit of it is lifted (null: nowhere).
+  const stampLiftT = activeStamp?.weight !== undefined && activeStamp.weight > 0 ? activeStamp.weight / 1000 : undefined
+  const craneRounds = useMemo(
+    () =>
+      cranesOf(restrictionZones).map((crane) => ({
+        crane,
+        zone: restrictionZones?.find((z) => z.id === crane.id),
+        reach: reachOf(crane),
+        ring: stampLiftT === undefined ? undefined : liftRing(crane, stampLiftT),
+      })),
+    [restrictionZones, stampLiftT]
+  )
   // The selected stack in the SVG box's own pixels, for the mini-panel and
   // for moving the view from under the inspector. The SVG keeps the canvas's
   // proportions centred in its box, so a viewBox point maps to the box by
@@ -3688,6 +3703,53 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
                       {label}
                     </text>
                   )}
+                </g>
+              )
+            })}
+          </g>
+        )}
+
+        {/* The cranes' reach (cranes.ts): round each crane with a load chart,
+            its greatest radius dashed and its least dotted; how far it
+            reaches and what it lifts there written by the crane — a rig's
+            crane often reaches past the whole deck, its round nowhere on
+            it. With a stamp of a weight given armed, the round where that
+            weight is lifted, solid: where it can go. */}
+        {craneRounds.length > 0 && (
+          <g data-crane-overlay className="pointer-events-none">
+            {craneRounds.map(({ crane: c, zone, reach, ring }) => {
+              const { sx, sy } = deckToScreen(c.x, c.y)
+              const label = craneLabel(c, UNIT_LABEL[unit])
+              const halo = { paintOrder: 'stroke' as const, stroke: palette.deck, strokeWidth: 3 * labelPx, strokeLinejoin: 'round' as const }
+              // Below the crane, or above it at the deck's edge.
+              const { sx: zx, sy: zy } = zone ? rectOrigin(zone.x, zone.y, zone.width) : { sx, sy }
+              const zh = zone ? screenSpanH(zone.width, zone.length) : 0
+              const deckBottom = Math.max(deckToScreen(0, 0).sy, deckToScreen(deckWidth, deckLength).sy)
+              const below = zy + zh + 16 * labelPx <= deckBottom
+              const labelY = below ? zy + zh + 12 * labelPx : zy - 6 * labelPx
+              return (
+                <g key={`crane-${c.id}`} data-crane-reach={c.id}>
+                  <circle cx={sx} cy={sy} r={reach.max * scale} fill="none" stroke={palette.ink2} strokeWidth={1.5} strokeDasharray="10 5" />
+                  {reach.min > 0 && (
+                    <circle cx={sx} cy={sy} r={reach.min * scale} fill="none" stroke={palette.ink2} strokeWidth={1} strokeDasharray="2 4" />
+                  )}
+                  <text x={zone ? zx + screenSpanW(zone.width, zone.length) / 2 : sx} y={labelY} fontSize={12 * labelPx} fontWeight={600} textAnchor="middle" fill={palette.ink2} style={halo} className="select-none">
+                    {label}
+                  </text>
+                  {ring !== undefined &&
+                    (ring ? (
+                      <g data-crane-lift-ring={c.id}>
+                        <circle cx={sx} cy={sy} r={ring.max * scale} fill="none" stroke={palette.accent} strokeWidth={2} />
+                        {ring.min > 0 && <circle cx={sx} cy={sy} r={ring.min * scale} fill="none" stroke={palette.accent} strokeWidth={1.5} />}
+                        <text x={sx} y={sy + ring.max * scale + 14 * labelPx} fontSize={12 * labelPx} fontWeight={600} textAnchor="middle" fill={palette.accent} style={halo} className="select-none">
+                          {`подъём ${fmtLiftT(stampLiftT! + (c.rigging ?? 0))} т — ${ring.min > 0 ? `${fmt(ring.min)}–` : 'до '}${fmt(ring.max)} ${UNIT_LABEL[unit]}`}
+                        </text>
+                      </g>
+                    ) : (
+                      <text data-crane-lift-ring={c.id} x={sx} y={sy + 14 * labelPx} fontSize={12 * labelPx} fontWeight={600} textAnchor="middle" fill={palette.danger} style={halo} className="select-none">
+                        {`подъём ${fmtLiftT(stampLiftT! + (c.rigging ?? 0))} т — не поднимет`}
+                      </text>
+                    ))}
                 </g>
               )
             })}

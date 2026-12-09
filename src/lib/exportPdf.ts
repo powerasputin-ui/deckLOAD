@@ -26,6 +26,7 @@ import { drawPlanOnPdf } from './planToPdf'
 import { appliedVessel } from './vesselLibrary'
 import { deckSurveyLine, deckSurveyState } from './deckSurvey'
 import { OBSTACLE_KIND_LABEL, obstaclePosition } from './obstacles'
+import { cranesOf, fmtLiftT } from './cranes'
 import { isPlatform, OBJECT_KIND_LABEL, objectKindOf, PLATFORM_STATUS_LABEL, platformStatusOf, staysOnDeck } from './objectKind'
 import type { SemiSubResult } from './semiSub'
 import type { JackUpResult } from './jackUp'
@@ -472,6 +473,8 @@ export interface PdfDeckSheet {
   surveyOk: boolean
   head: string[]
   rows: string[][]
+  // A line per crane with a load chart: its number, its chart, its rigging.
+  cranes?: string[]
 }
 
 export interface PlanPdfModel {
@@ -659,6 +662,12 @@ export function buildPlanPdf(input: PlanPdfInput): PlanPdfModel {
               z.height === undefined ? '—' : isOverheadZone(z) ? `просвет ${short(z.height)}` : short(z.height),
               !isOverheadZone(z) && z.margin ? short(z.margin) : '—',
             ]
+          }),
+          cranes: cranesOf(obstacles).map((c) => {
+            const n = obstacles.findIndex((z) => z.id === c.id) + 1
+            const chart = c.chart.map((r) => `${short(r.radius)} ${unit} — ${fmtLiftT(r.swl)} т`).join('; ')
+            const rigging = c.rigging === undefined ? 'вес такелажа не задан' : `такелаж ${fmtLiftT(c.rigging)} т`
+            return `№ ${n} «${c.name}»: грузоподъёмность по вылету ${chart}; ${rigging}.`
           }),
         }
       : undefined
@@ -940,6 +949,10 @@ export function layOutPlanPdf(pdf: jsPDF, model: PlanPdfModel, cargoHead: string
     })
     claimSheets()
     y = lastTableEnd() + 12
+    if (ds.cranes && ds.cranes.length > 0) {
+      lines(ds.cranes, 8, INK)
+      y += 4
+    }
     makeRoom(SIGNATURES_HEIGHT)
     y += 18
     pdf.setFont(FONT_FAMILY, 'normal')

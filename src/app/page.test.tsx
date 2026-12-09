@@ -1495,6 +1495,52 @@ describe('Home (page.tsx)', () => {
       expect(useCalculator.getState().deck.restrictionZones![0]).toMatchObject({ height: 2.5 })
     })
 
+    // Spec 2026-12-02 §5: a crane's load chart and its rigging, typed in or
+    // pasted from its table; another kind has none.
+    it('a crane takes a load chart, typed in or pasted from a table, and its rigging; another kind has none', () => {
+      render(<Home />)
+      act(() => {
+        useCalculator.setState({ deck: { ...useCalculator.getState().deck, restrictionZones: [{ id: 'r', name: 'Кран', shapeType: 'rect', x: 1, y: 1, width: 2, length: 2, kind: 'hatch' }] } })
+      })
+      openSection('Судно')
+      const zone = () => useCalculator.getState().deck.restrictionZones![0]
+      expect(document.querySelector('[data-crane-chart]')).toBeNull()
+      fireEvent.change(screen.getByLabelText('Тип «Кран»'), { target: { value: 'crane' } })
+      const chart = within(document.querySelector('[data-crane-chart="r"]') as HTMLElement)
+      expect(chart.getByText('Таблицы нет — кран только препятствие, подъём не проверяется.')).toBeTruthy()
+      // Pasted out of order, with a decimal comma: in by radius.
+      fireEvent.click(chart.getByRole('button', { name: 'Вставить текстом' }))
+      fireEvent.change(chart.getByLabelText('Грузоподъёмность «Кран»: текст для вставки'), { target: { value: '12\t4\n4\t20\n8\t10,5' } })
+      fireEvent.click(chart.getByRole('button', { name: 'Вставить' }))
+      expect(zone().liftChart).toEqual([
+        { radius: 4, swl: 20 },
+        { radius: 8, swl: 10.5 },
+        { radius: 12, swl: 4 },
+      ])
+      const swl = chart.getByLabelText('Грузоподъёмность, строка 3') as HTMLInputElement
+      fireEvent.change(swl, { target: { value: '5' } })
+      fireEvent.keyDown(swl, { key: 'Enter' })
+      expect(zone().liftChart![2]).toEqual({ radius: 12, swl: 5 })
+      fireEvent.click(chart.getByRole('button', { name: 'Строка' }))
+      for (const [label, value] of [['Вылет, новая строка', '2'], ['Грузоподъёмность, новая строка', '25']]) {
+        const input = chart.getByLabelText(label) as HTMLInputElement
+        fireEvent.change(input, { target: { value } })
+        fireEvent.keyDown(input, { key: 'Enter' })
+      }
+      fireEvent.click(chart.getByRole('button', { name: 'Сохранить новую строку' }))
+      expect(zone().liftChart!.map((r) => r.radius)).toEqual([2, 4, 8, 12])
+      fireEvent.click(chart.getByRole('button', { name: 'Удалить строку 4' }))
+      expect(zone().liftChart!.map((r) => r.radius)).toEqual([2, 4, 8])
+      const rigging = chart.getByLabelText('Вес такелажа «Кран», т') as HTMLInputElement
+      fireEvent.change(rigging, { target: { value: '0,6' } })
+      fireEvent.keyDown(rigging, { key: 'Enter' })
+      expect(zone().rigging).toBe(0.6)
+      // Another kind: no chart shown, and none read (cranes.ts) — kept, should
+      // the kind come back.
+      fireEvent.change(screen.getByLabelText('Тип «Кран»'), { target: { value: 'hatch' } })
+      expect(document.querySelector('[data-crane-chart]')).toBeNull()
+    })
+
     it('the deck is checked by someone named, and a changed obstacle takes the check back', () => {
       render(<Home />)
       act(() => {

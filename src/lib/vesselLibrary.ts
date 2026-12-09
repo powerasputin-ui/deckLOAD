@@ -69,6 +69,8 @@ export function vesselFromDeck(deck: DeckConfig, entry: { id: string; label: str
     ...(z.outline ? { outline: z.outline.map(point) } : {}),
     ...(z.height !== undefined ? { height: m(z.height) } : {}),
     ...(z.margin !== undefined ? { margin: m(z.margin) } : {}),
+    // A crane's chart: its radii are lengths, its loads tonnes.
+    ...(z.liftChart ? { liftChart: z.liftChart.map((r) => ({ ...r, radius: m(r.radius) })) } : {}),
   })
   const applied = appliedVessel(deck)
   const limits: NonNullable<VesselTemplate['limits']> = {

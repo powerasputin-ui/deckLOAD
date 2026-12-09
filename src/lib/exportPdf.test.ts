@@ -360,6 +360,41 @@ describe('buildPlanPdf', () => {
     expect(texts).not.toContain('Кран')
   })
 
+  // Spec 2026-12-02 §5: a crane's reach on every plan, on the deck only, and
+  // what it lifts written by it; its chart on the deck sheet.
+  it('draws a crane\'s reach on the deck only, writes what it lifts by it, and lists its chart on the deck sheet', () => {
+    const items = createDemoItems(genId)
+    const deck = {
+      ...DEMO_DECK,
+      restrictionZones: [
+        { id: 'c', name: 'Кран', shapeType: 'rect', x: 3, y: 9, width: 2, length: 2, kind: 'crane', liftChart: [{ radius: 3, swl: 20 }, { radius: 6, swl: 2.5 }], rigging: 0.4 },
+        { id: 'k', name: 'Без таблицы', shapeType: 'rect', x: 0, y: 0, width: 1, length: 1, kind: 'crane' },
+      ],
+    } as DeckConfig
+    // Packed round the cranes, as the app packs.
+    const trips = packMultiTrip(deck.width, deck.length, items, { gap: deck.gap, boardOffset: deck.boardOffset, unit: deck.unit, restrictionZones: deck.restrictionZones })
+    const facts = gatherPlanFacts({ mode: 'auto', trips, pinnedPlacementsByTrip: {}, manualPlacements: [], items, deck, separationRules: [] })
+    const model = buildPlanPdf(input(deck, items, { trips, facts }))
+    const plan = model.trips[0].drawing
+    // The 6 m round about the crane's axis (4, 10) crosses the 8 m deck's
+    // sides: dashes, every one on the deck.
+    const dashes = plan.shapes.filter((s) => s.kind === 'line' && s.stroke.width === 0.9 && !s.stroke.dash)
+    expect(dashes.length).toBeGreaterThan(10)
+    // Its least radius, 3 m, dotted — all of it on the deck.
+    const dots = plan.shapes.filter((s) => s.kind === 'line' && s.stroke.width === 0.6)
+    expect(dots.length).toBeGreaterThan(10)
+    const d = plan.deck
+    for (const s of [...dashes, ...dots])
+      if (s.kind === 'line')
+        for (const p of [s.from, s.to]) expect(p.x >= d.x - 0.02 && p.x <= d.x + d.w + 0.02 && p.y >= d.y - 0.02 && p.y <= d.y + d.h + 0.02).toBe(true)
+    const texts = (shapes: typeof plan.shapes) => shapes.flatMap((s) => (s.kind === 'text' ? [s.text] : []))
+    expect(texts(plan.shapes)).toContain('Кран · 20 т на 3 м … 2.5 т на 6 м')
+    // The deck sheet numbers its obstacles: no name by the crane.
+    const sheet = model.deckSheet!
+    expect(texts(sheet.drawing.shapes)).toContain('20 т на 3 м … 2.5 т на 6 м')
+    expect(sheet.cranes).toEqual(['№ 1 «Кран»: грузоподъёмность по вылету 3 м — 20 т; 6 м — 2.5 т; такелаж 0.4 т.'])
+  })
+
   // Spec 2026-12-09: over the deck, its height is the room under it, and
   // nothing is kept clear round it.
   it('gives an obstacle over the deck its room on the sheet, no distance', () => {

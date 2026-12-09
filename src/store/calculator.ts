@@ -1249,6 +1249,8 @@ export const useCalculator = create<CalculatorState>()(
             outline: z.outline?.map((p) => ({ x: conv(p.x), y: conv(p.y) })),
             ...(z.height !== undefined ? { height: conv(z.height) } : {}),
             ...(z.margin !== undefined ? { margin: conv(z.margin) } : {}),
+            // A crane's chart: its radii are lengths, its loads tonnes.
+            ...(z.liftChart ? { liftChart: z.liftChart.map((r) => ({ ...r, radius: conv(r.radius) })) } : {}),
           })),
           powerSockets: s.deck.powerSockets?.map((p) => ({
             ...p,
