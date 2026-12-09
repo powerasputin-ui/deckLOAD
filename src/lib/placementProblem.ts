@@ -8,6 +8,7 @@ import {
   collidesWithClearance,
   edgeDistance,
   lashingPointExclusionRects,
+  overheadOver,
   rectInsidePolygon,
   restrictionZoneExclusions,
   type ClearanceMargin,
@@ -28,6 +29,9 @@ export interface PlacementTarget {
   rotated?: boolean
   outline?: Point[]
   category?: string
+  // The whole column's height, in the deck's unit: held to the room under
+  // an obstacle over the deck. Unset — not checked.
+  stackHeight?: number
 }
 
 // A stack already on the deck.
@@ -76,6 +80,11 @@ export function placementProblem(target: PlacementTarget, around: PlacementSurro
     if (inside) return `препятствие «${inside.name}»`
     const near = hits[0]
     if (near) return `ближе ${fmtNumber(near.margin)} ${around.unitLabel} к препятствию «${near.name}»`
+    const height = target.stackHeight ?? 0
+    const over = height > 0 ? overheadOver(target, around.restrictionZones) : null
+    if (over && height > over.room + 1e-9) {
+      return `штабель ${fmtNumber(height)} ${around.unitLabel} выше просвета ${fmtNumber(over.room)} ${around.unitLabel} под «${over.zone.name}»`
+    }
   }
   const separation = separationProblem(target, others, around.separationRules, around.unitLabel)
   if (separation) return separation

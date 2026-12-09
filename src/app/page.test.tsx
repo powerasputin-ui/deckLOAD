@@ -1476,6 +1476,25 @@ describe('Home (page.tsx)', () => {
       expect(useCalculator.getState().deck.restrictionZones![1]).toMatchObject({ name: 'Препятствие 2', x: 0, y: 0, width: 1, length: 1 })
     })
 
+    // Spec 2026-12-09: over the deck, its height is the room under it and
+    // nothing is kept clear round it.
+    it('an obstacle over the deck asks for the room under it, not a distance', () => {
+      render(<Home />)
+      act(() => {
+        useCalculator.setState({ deck: { ...useCalculator.getState().deck, restrictionZones: [{ id: 'r', name: 'Мосток', shapeType: 'rect', x: 0, y: 2, width: 2, length: 10, kind: 'crane', height: 4, margin: 0.5 }] } })
+      })
+      openSection('Судно')
+      fireEvent.change(screen.getByLabelText('Тип «Мосток»'), { target: { value: 'overhead' } })
+      // The crane's 4 m was its own height, not a room under it.
+      expect(useCalculator.getState().deck.restrictionZones![0]).toMatchObject({ kind: 'overhead', height: undefined })
+      expect(screen.queryByLabelText('Запас вокруг «Мосток», м')).toBeNull()
+      expect(screen.queryByLabelText('Высота «Мосток», м')).toBeNull()
+      const room = screen.getByLabelText('Просвет под «Мосток», м') as HTMLInputElement
+      fireEvent.change(room, { target: { value: '2,5' } })
+      fireEvent.keyDown(room, { key: 'Enter' })
+      expect(useCalculator.getState().deck.restrictionZones![0]).toMatchObject({ height: 2.5 })
+    })
+
     it('the deck is checked by someone named, and a changed obstacle takes the check back', () => {
       render(<Home />)
       act(() => {

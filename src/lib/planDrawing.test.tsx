@@ -149,6 +149,25 @@ describe('buildPlanDrawing', () => {
     expect(span / kept.scale).toBeCloseTo(4, 6)
   })
 
+  // Spec 2026-12-09: an obstacle over the deck is over the cargo under it —
+  // long-dashed, drawn after the stacks, not hatched, its room by its name.
+  it('draws an obstacle over the deck over the cargo, dashed, with the room under it', () => {
+    const items: CargoItem[] = [{ id: genId(), name: 'Плита', width: 2, length: 2, height: 1, quantity: 1, color: '#000', allowRotation: false }]
+    const walkway = { id: 'w', name: 'Мосток', shapeType: 'rect' as const, x: 0, y: 10, width: 4, length: 10, kind: 'overhead' as const, height: 2.5 }
+    const under = { itemId: items[0].id, name: 'Плита', x: 0.5, y: 12, width: 2, length: 2, height: 1, layers: 2, stackedCount: 2, rotated: false, color: '#000', index: 0 } as PlacedItem
+    const d = draw({ ...DEMO_DECK, restrictionZones: [walkway] } as DeckConfig, items, [under])
+    const dashedAt = d.shapes.findIndex((s) => s.kind === 'poly' && s.stroke?.dash?.join() === '6,3')
+    // Drawn after the stack and its number.
+    const numberAt = d.shapes.findIndex((s) => s.kind === 'text' && s.text === '1 ×2')
+    expect(numberAt).toBeGreaterThanOrEqual(0)
+    expect(dashedAt).toBeGreaterThan(numberAt)
+    // Not hatched, not filled grey as an obstacle on the deck is.
+    expect(d.shapes.some((s) => s.kind === 'poly' && s.fill === '#E3E8ED')).toBe(false)
+    expect(textOf(d, 'Мосток · просвет 2.50 м')).toBeDefined()
+    const unknown = draw({ ...DEMO_DECK, restrictionZones: [{ ...walkway, height: undefined }] } as DeckConfig, items, [])
+    expect(textOf(unknown, 'Мосток · просвет не задан')).toBeDefined()
+  })
+
   it('writes an area\'s own level on its label: above the deck with «+», below with «−»', () => {
     const deck = {
       ...DEMO_DECK,

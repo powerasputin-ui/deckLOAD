@@ -16,6 +16,7 @@ export function useMergeActions({
   pinnedPlacements,
   checkLayerChange,
   checkStackHeight,
+  roomProblem,
 }: {
   clampedTripIndex: number
   // The open trip's pins.
@@ -23,6 +24,7 @@ export function useMergeActions({
   // The same checks «+» makes on a stack.
   checkLayerChange: PlacementActions['checkLayerChange']
   checkStackHeight: PlacementActions['checkStackHeight']
+  roomProblem: PlacementActions['roomProblem']
 }) {
   const deck = useCalculator((s) => s.deck)
   const items = useCalculator((s) => s.items)
@@ -207,16 +209,23 @@ export function useMergeActions({
   // total instead of for the two halves separately. Every other merge
   // (partial transfer, same item, anything composed) is untouched.
   const planMerge = (
-    target: Parameters<typeof planComposedMerge>[0],
+    // The merged stack stands where the target does.
+    target: Parameters<typeof planComposedMerge>[0] & { x: number; y: number; width: number; length: number },
     dragged: Parameters<typeof planComposedMerge>[1]
   ): ReturnType<typeof planComposedMerge> => {
     const plan = planComposedMerge(target, dragged)
     if (!plan.ok) return plan
+    let merged = plan
     const transfer = legacyCrossItemTransferOf(target, dragged)
-    if (!transfer) return plan
-    const merged = checkLayerChange(target.itemId, 0, plan.layers, [target.id, dragged.id], transfer.delta)
-    if (!merged.ok) return { ok: false, reason: merged.reason ?? 'Невозможно объединить' }
-    return { ...plan, composition: undefined, itemId: target.itemId, weight: transfer.targetItem.weight ?? 0 }
+    if (transfer) {
+      const check = checkLayerChange(target.itemId, 0, plan.layers, [target.id, dragged.id], transfer.delta)
+      if (!check.ok) return { ok: false, reason: check.reason ?? 'Невозможно объединить' }
+      merged = { ...plan, composition: undefined, itemId: target.itemId, weight: transfer.targetItem.weight ?? 0 }
+    }
+    // Under an obstacle over the deck there, no higher than the room under
+    // it (spec 2026-12-09).
+    const room = roomProblem(target, stackHeight(merged.composition ?? [{ itemId: merged.itemId, layers: merged.layers }], items))
+    return room ? { ok: false, reason: room } : merged
   }
 
   const handleMergePinned = (draggedId: string, targetId: string) => {

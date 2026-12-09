@@ -13,11 +13,15 @@ export const OBSTACLE_COLOR: Record<ObstacleKind, string> = {
   vent: '#94a3b8',
   bollard: '#1f2937',
   passage: '#16a34a',
+  overhead: '#0284c7',
   other: '#b91c1c',
 }
 
 // How thick the flat ones are, in the deck's unit (a hair over the deck).
 export const FLAT_OBSTACLE = 0.04
+// An obstacle over the deck is drawn as a slab this thick, its underside at
+// the room under it.
+export const OVERHEAD_SLAB = 0.25
 
 export interface SceneObstacle {
   key: string
@@ -27,6 +31,9 @@ export interface SceneObstacle {
   // the deck by a −90° turn about x, as the deck's own outline is.
   points: { x: number; y: number }[]
   height: number
+  // How high its underside is: an obstacle over the deck is a slab up there;
+  // 0 for one on the deck.
+  lift: number
   color: string
   // False when no height is given: drawn flat and see-through.
   heightGiven: boolean
@@ -36,11 +43,15 @@ export function sceneObstacles(zones: readonly RestrictionZone[] | undefined, de
   return (zones ?? []).map((z) => {
     const kind = obstacleKindOf(z)
     const heightGiven = kind !== 'passage' && z.height !== undefined && z.height > 0
+    // Over the deck: a slab at the room under it; with no room given, flat
+    // on the deck like any obstacle of no height.
+    const over = kind === 'overhead' && heightGiven
     return {
       key: `obstacle-${z.id}`,
       kind,
       points: restrictionZonePolygon(z).map((p) => ({ x: p.x - deckWidth / 2, y: -(p.y - deckLength / 2) })),
-      height: heightGiven ? z.height! : FLAT_OBSTACLE,
+      height: over ? OVERHEAD_SLAB : heightGiven ? z.height! : FLAT_OBSTACLE,
+      lift: over ? z.height! : 0,
       color: OBSTACLE_COLOR[kind],
       heightGiven,
     }

@@ -9,6 +9,7 @@ import {
   computeFreeRects,
   lashingPointExclusionRects,
   maxLayersFor,
+  overheadOver,
   pyramidSpreadAsClearance,
   rectInsidePolygon,
   restrictionZoneExclusions,
@@ -30,6 +31,7 @@ import {
   placementPush,
   placementTotalLayers,
   placementTotalWeightKg,
+  placementTotalHeightM,
   stackHeight,
 } from '@/lib/placementComposition'
 import { drawingToDeckMove } from '@/lib/deckDrawing'
@@ -105,6 +107,17 @@ export function usePlacementActions({
   // set by a live merge can only stay at least as restrictive, never
   // become more permissive. An uncomposed placement keeps the exact
   // original single-item check (self.itemId is its own sole identity).
+  // Under an obstacle over the deck (a walkway, a boom at rest — spec
+  // 2026-12-09), a column no higher than the room under it: why one
+  // `height` high can't stand at `at`, or null when it stands under none or
+  // fits. The one check a move, a rotation, «+» and a merge make.
+  const roomProblem = (at: { x: number; y: number; width: number; length: number }, height: number): string | null => {
+    const over = overheadOver(at, deck.restrictionZones)
+    if (!over || !(height > over.room + 1e-9)) return null
+    const unitLabel = UNIT_LABEL[deck.unit]
+    return `Выше просвета под «${over.zone.name}»: ${roundForDisplay(height)} ${unitLabel} из ${roundForDisplay(over.room)} ${unitLabel}`
+  }
+
   const rotationBlockReason = (self: {
     itemId: string
     name: string
@@ -191,6 +204,12 @@ export function usePlacementActions({
     const target = { x: rotated.x, y: rotated.y, width: rotated.width, length: rotated.length, rotated: !self.rotated, outline: item.outline, clearanceMargin: self.clearanceMargin, shape: item.shape, height: item.height, stackedCount: self.layers }
     if (collidesWithClearance(target, preciseOthers, deck.gap)) {
       toast.warning('Невозможно повернуть: нет места')
+      return
+    }
+    // Turned, it can reach under an obstacle over the deck beside it.
+    const tooHigh = roomProblem(rotated, placementTotalHeightM(self, items))
+    if (tooHigh) {
+      toast.warning(`Невозможно повернуть — ${tooHigh.charAt(0).toLowerCase()}${tooHigh.slice(1)}`)
       return
     }
     commit({ x: rotated.x, y: rotated.y, width: rotated.width, length: rotated.length, rotated: !self.rotated })
@@ -282,10 +301,14 @@ export function usePlacementActions({
     // Same pipe-pyramid self-widening as the rotate handlers above, so a
     // moved pipe stack can't be walked closer to a neighbour than its own
     // pyramid base actually allows.
-    const at = (x: number, y: number) => ({ x, y, width: current.width, length: current.length, rotated: current.rotated, outline: movedItem?.outline, clearanceMargin: current.clearanceMargin, shape: movedItem?.shape, height: movedItem?.height, stackedCount: current.layers })
+    // The whole column, a mixed one's every part: what has to stand under
+    // an obstacle over the deck.
+    const columnHeight = placementTotalHeightM(current, items)
+    const at = (x: number, y: number) => ({ x, y, width: current.width, length: current.length, rotated: current.rotated, outline: movedItem?.outline, clearanceMargin: current.clearanceMargin, shape: movedItem?.shape, height: movedItem?.height, stackedCount: current.layers, stackHeight: columnHeight })
     const fits = (x: number, y: number) =>
       (!usableOutline || rectInsidePolygon({ x: x - ml, y: y - mt, width: current.width + ml + mr, length: current.length + mt + mb }, usableOutline)) &&
-      !collidesWithClearance(at(x, y), preciseOthers, deck.gap)
+      !collidesWithClearance(at(x, y), preciseOthers, deck.gap) &&
+      !roomProblem(at(x, y), columnHeight)
     let landing = fits(target.x, target.y) ? target : null
     if (!landing && slide) {
       // As far along the move as it goes.
@@ -462,6 +485,20 @@ export function usePlacementActions({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [deckKeys])
 
+  // Why «+» can't add a tier for the room over the stack, or null.
+  const addLayerRoomProblem = (p: {
+    x: number
+    y: number
+    width: number
+    length: number
+    itemId: string
+    layers: number
+    composition?: CompositionSegment[]
+  }): string | null => {
+    const segs = p.composition ? placementPush(p.composition, p.itemId, 1) : [{ itemId: p.itemId, layers: Math.max(1, p.layers) + 1 }]
+    return roomProblem(p, stackHeight(segs, items))
+  }
+
   // A composed stack is ONE physical column: its total height has to fit the
   // whole-column budget (stackHeightBudget — the deck clearance and each
   // constituent's own maxStackHeightM), exactly as a single-item stack of the
@@ -619,6 +656,11 @@ export function usePlacementActions({
   const handleLayerChangePinned = (id: string, delta: number) => {
     const pin = pinnedPlacements.find((p) => p.id === id)
     if (!pin) return
+    const roomProblem = delta > 0 ? addLayerRoomProblem(pin) : null
+    if (roomProblem) {
+      toast.warning(roomProblem)
+      return
+    }
 
     // Round 21: a composed placement's own `composition` array IS its
     // physical stack — "+"/"-" push/pop one unit on top of it directly,
@@ -784,6 +826,11 @@ export function usePlacementActions({
   const handleLayerChangeManual = (id: string, delta: number) => {
     const mp = manualPlacements.find((m) => m.id === id)
     if (!mp) return
+    const roomProblem = delta > 0 ? addLayerRoomProblem(mp) : null
+    if (roomProblem) {
+      toast.warning(roomProblem)
+      return
+    }
 
     // Round 21: same composed push/pop wiring as handleLayerChangePinned
     // above — see its comment for the full rationale. Manual-mode
@@ -900,6 +947,8 @@ export function usePlacementActions({
     patchAutoStack,
     checkStackHeight,
     checkLayerChange,
+    addLayerRoomProblem,
+    roomProblem,
     handleLayerChangePinned,
     handleRemovePinned,
     removePinUnits,

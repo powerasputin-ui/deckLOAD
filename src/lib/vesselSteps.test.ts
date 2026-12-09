@@ -37,6 +37,9 @@ describe('«Судно» as steps', () => {
     expect(checked.obstacles).toEqual({ summary: '2 препятствия · сверены', status: 'ok' })
     const changed = vesselSteps(input({}, { obstacles: 2, obstacleSurvey: 'changed' }))
     expect(changed.obstacles).toEqual({ summary: '2 препятствия · изменены после сверки', status: 'warn' })
+    // Spec 2026-12-09: checked, but the room under one over the deck not given.
+    const noRoom = vesselSteps(input({}, { obstacles: 2, obstacleSurvey: 'confirmed', obstacleNoRoom: 1 }))
+    expect(noRoom.obstacles).toEqual({ summary: '2 препятствия · сверены · просвет не задан', status: 'warn' })
   })
 
   it('names the library vessel, its limits and its stability', () => {

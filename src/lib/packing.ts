@@ -442,7 +442,7 @@ export type RestrictionZoneShape = 'rect' | 'triangle' | 'oval' | 'diamond' | 'c
 // What an obstacle is (spec 2026-12-02): it sets the keep-clear distance an
 // obstacle starts with (obstacles.ts) and how the 3D view draws it. An
 // obstacle drawn before kinds has none: «прочее».
-export type ObstacleKind = 'crane' | 'ladder' | 'hatch' | 'vent' | 'bollard' | 'passage' | 'other'
+export type ObstacleKind = 'crane' | 'ladder' | 'hatch' | 'vent' | 'bollard' | 'passage' | 'overhead' | 'other'
 
 export interface RestrictionZone {
   id: string
@@ -454,7 +454,8 @@ export interface RestrictionZone {
   length: number
   outline?: { x: number; y: number }[] // world coords, only for shapeType 'custom'
   kind?: ObstacleKind
-  // Its height above the deck, in the deck's unit; unset — not given.
+  // Its height above the deck, in the deck's unit; unset — not given. Of an
+  // obstacle over the deck (kind 'overhead'), the room under it.
   height?: number
   // How far cargo keeps from it, every way, in the deck's unit: the zone
   // grown by the square [−margin, margin]² (zoneKeepClearPieces) — in the
@@ -1001,7 +1002,10 @@ function findPosition(
   freeRects: FreeRect[],
   width: number,
   height: number,
-  allowRotation: boolean
+  allowRotation: boolean,
+  // A candidate the caller refuses (a stack higher than the room under an
+  // obstacle over the deck there) isn't offered.
+  accept?: (node: Rect, rotated: boolean) => boolean
 ): ScoredNode | null {
   let best: ScoredNode | null = null
   let bestShort = Infinity
@@ -1009,7 +1013,7 @@ function findPosition(
 
   for (const fr of freeRects) {
     // Normal orientation
-    if (fr.width >= width && fr.height >= height) {
+    if (fr.width >= width && fr.height >= height && (!accept || accept({ x: fr.x, y: fr.y, width, height }, false))) {
       const leftoverHoriz = fr.width - width
       const leftoverVert = fr.height - height
       const shortSide = Math.min(leftoverHoriz, leftoverVert)
@@ -1029,7 +1033,7 @@ function findPosition(
       }
     }
     // Rotated orientation (swap width/height)
-    if (allowRotation && fr.width >= height && fr.height >= width) {
+    if (allowRotation && fr.width >= height && fr.height >= width && (!accept || accept({ x: fr.x, y: fr.y, width: height, height: width }, true))) {
       const leftoverHoriz = fr.width - height
       const leftoverVert = fr.height - width
       const shortSide = Math.min(leftoverHoriz, leftoverVert)
@@ -1050,6 +1054,26 @@ function findPosition(
     }
   }
   return best
+}
+
+// The free rects and, beside them, each one's parts clear of an obstacle
+// over the deck (spec 2026-12-09): findPosition offers a rect's corner only,
+// so a free rect whose corner is under the obstacle would offer a full stack
+// no place beside it. Searched, never kept: they aren't maximal.
+function withOverheadSplits(freeRects: FreeRect[], overheads: readonly RestrictionZone[]): FreeRect[] {
+  const out = [...freeRects]
+  for (const o of overheads) {
+    const right = o.x + o.width
+    const far = o.y + o.length
+    for (const fr of freeRects) {
+      if (!intersects(fr, { x: o.x, y: o.y, width: o.width, height: o.length })) continue
+      if (right < fr.x + fr.width) out.push({ x: right, y: fr.y, width: fr.x + fr.width - right, height: fr.height })
+      if (far < fr.y + fr.height) out.push({ x: fr.x, y: far, width: fr.width, height: fr.y + fr.height - far })
+      if (o.x > fr.x) out.push({ x: fr.x, y: fr.y, width: o.x - fr.x, height: fr.height })
+      if (o.y > fr.y) out.push({ x: fr.x, y: fr.y, width: fr.width, height: o.y - fr.y })
+    }
+  }
+  return out
 }
 
 function placeRect(used: Rect, freeRects: FreeRect[]): void {
@@ -1657,6 +1681,9 @@ export function packDeck(
   // exact same placeRect mechanism, so the free-cell search never offers
   // that space to algorithmically-placed cargo either.
   const zoneExclusionRects: Rect[] = restrictionZones.flatMap((z) => restrictionZoneSlabs(z, safeDeckWidth, safeDeckLength))
+  // Obstacles over the deck: they take no deck, they bound a stack's height
+  // under them (overheadOver).
+  const overheads = restrictionZones.filter(isOverheadZone)
   for (const rect of zoneExclusionRects) {
     placeRect(rect, freeRects)
   }
@@ -1771,6 +1798,23 @@ export function packDeck(
         pinId: pin.id,
       })
       continue
+    }
+    // Under an obstacle over the deck, no higher than the room under it.
+    const pinOver = overheadOver(pin, overheads)
+    if (pinOver) {
+      const pinHeight = pin.composition ? placementTotalHeightM(pin, items) : (items.find((it) => it.id === pin.itemId)?.height ?? 0) * layers
+      if (pinHeight > pinOver.room + 1e-9) {
+        result.unplaced.push({
+          itemId: pin.itemId,
+          name: pin.name,
+          width: pin.width,
+          length: pin.length,
+          reason: `Закреплённая позиция выше просвета под «${pinOver.zone.name}»`,
+          kind: 'pin',
+          pinId: pin.id,
+        })
+        continue
+      }
     }
     // Precise (not just bbox) so a pin dropped into another pin's custom-
     // shape notch — already accepted by the same collidesPrecisely check at
@@ -2007,6 +2051,9 @@ export function packDeck(
       leftover: number
       separation: number
       overCapacity: number
+      // Units higher than the room under an obstacle over the deck, and which.
+      tooTall: number
+      tooTallUnder?: string
     }
   >()
 
@@ -2062,7 +2109,10 @@ export function packDeck(
   }
   let runningTotalWeightKg = result.totalWeight
 
-  for (const { item, unitsInStack } of stacks) {
+  for (const stack of stacks) {
+    const { item } = stack
+    // Fewer, when an obstacle over the deck leaves room for fewer tiers.
+    let unitsInStack = stack.unitsInStack
     if (perItemRemaining.get(item.id)! <= 0) continue
 
     // Symmetric gap model: each item is surrounded by gap/2 on every side, so the
@@ -2093,6 +2143,7 @@ export function packDeck(
         leftover: 0,
         separation: 0,
         overCapacity: 0,
+        tooTall: 0,
       }
       stat.oversized += r
       unplacedStats.set(item.id, stat)
@@ -2107,7 +2158,7 @@ export function packDeck(
     // only this stack unplaced and continues the loop — a later, lighter
     // stack further down the queue may still fit within what's left of
     // the budget, so this must not abort the whole placement run.
-    const stackWeightKg = (item.weight ?? 0) * unitsInStack
+    let stackWeightKg = (item.weight ?? 0) * unitsInStack
     if (maxTotalWeightKg !== undefined && runningTotalWeightKg + stackWeightKg > maxTotalWeightKg) {
       const stat = unplacedStats.get(item.id) ?? {
         id: item.id,
@@ -2119,6 +2170,7 @@ export function packDeck(
         leftover: 0,
         separation: 0,
         overCapacity: 0,
+        tooTall: 0,
       }
       stat.overCapacity += unitsInStack
       unplacedStats.set(item.id, stat)
@@ -2132,16 +2184,71 @@ export function packDeck(
     // preference, not a hard rejection: if every retry still overloads
     // something, the ORIGINAL best-fit candidate is used anyway rather than
     // leaving the stack unplaced over a soft limit).
-    const bestFitPos = findPosition(freeRects, cellW, cellL, item.allowRotation)
+    // Obstacles over the deck (spec 2026-12-09): no place where the stack is
+    // higher than the room under one. With no place left at its full height,
+    // it goes where it fits best at as many tiers as the room there takes,
+    // the rest back in the queue; a tier higher than the room is «выше
+    // просвета».
+    let stackHeightNow = item.height > 0 ? item.height * unitsInStack : 0
+    const footprintAt = (node: Rect, rotated: boolean) => {
+      const w = rotated ? item.length : item.width
+      const l = rotated ? item.width : item.length
+      return { x: node.x + (node.width - w) / 2, y: node.y + (node.height - l) / 2, width: w, length: l }
+    }
+    const accept =
+      overheads.length > 0 && stackHeightNow > 0
+        ? (node: Rect, rotated: boolean) => {
+            const over = overheadOver(footprintAt(node, rotated), overheads)
+            return !over || stackHeightNow <= over.room + 1e-9
+          }
+        : undefined
+    const searchRects = accept ? withOverheadSplits(freeRects, overheads) : freeRects
+    let bestFitPos = findPosition(searchRects, cellW, cellL, item.allowRotation, accept)
+    if (!bestFitPos && accept) {
+      // The highest stack of it that stands somewhere: under the roomiest
+      // obstacle left, when the only free deck is under them.
+      for (let fewer = unitsInStack - 1; fewer >= 1 && !bestFitPos; fewer--) {
+        stackHeightNow = item.height * fewer
+        bestFitPos = findPosition(searchRects, cellW, cellL, item.allowRotation, accept)
+        if (bestFitPos) {
+          stacks.push({ item, layers: stack.layers, unitsInStack: unitsInStack - fewer })
+          unitsInStack = fewer
+          stackWeightKg = (item.weight ?? 0) * fewer
+        }
+      }
+      // Not one tier of it under any: «выше просвета» there, and why.
+      const anywhere = bestFitPos ? null : findPosition(searchRects, cellW, cellL, item.allowRotation)
+      const over = anywhere ? overheadOver(footprintAt(anywhere.node, anywhere.rotated), overheads) : null
+      if (over) {
+        const r = perItemRemaining.get(item.id)!
+        const stat = unplacedStats.get(item.id) ?? {
+          id: item.id,
+          name: item.name,
+          width: item.width,
+          length: item.length,
+          oversized: 0,
+          noSpace: 0,
+          leftover: 0,
+          separation: 0,
+          overCapacity: 0,
+          tooTall: 0,
+        }
+        stat.tooTall += r
+        stat.tooTallUnder = over.zone.name
+        unplacedStats.set(item.id, stat)
+        perItemRemaining.set(item.id, 0)
+        continue
+      }
+    }
     let pos = bestFitPos
     if (bestFitPos && wouldOverloadZone(bestFitPos.node.x, bestFitPos.node.y, bestFitPos.node.width, bestFitPos.node.height, stackWeightKg)) {
       const excludedOrigins: { x: number; y: number }[] = [{ x: bestFitPos.node.x, y: bestFitPos.node.y }]
       let found: ScoredNode | null = null
       for (let attempt = 0; attempt < MAX_ZONE_RETRY_ATTEMPTS; attempt++) {
-        const trimmedFreeRects = freeRects.filter(
+        const trimmedFreeRects = searchRects.filter(
           (fr) => !excludedOrigins.some((e) => e.x === fr.x && e.y === fr.y)
         )
-        const retryPos = findPosition(trimmedFreeRects, cellW, cellL, item.allowRotation)
+        const retryPos = findPosition(trimmedFreeRects, cellW, cellL, item.allowRotation, accept)
         if (!retryPos) break // no more alternate rects to try
         if (!wouldOverloadZone(retryPos.node.x, retryPos.node.y, retryPos.node.width, retryPos.node.height, stackWeightKg)) {
           found = retryPos
@@ -2167,6 +2274,7 @@ export function packDeck(
         leftover: 0,
         separation: 0,
         overCapacity: 0,
+        tooTall: 0,
       }
       stat.noSpace += r
       unplacedStats.set(item.id, stat)
@@ -2221,6 +2329,7 @@ export function packDeck(
         leftover: 0,
         separation: 0,
         overCapacity: 0,
+        tooTall: 0,
       }
       stat.separation += unitsInStack
       unplacedStats.set(item.id, stat)
@@ -2273,6 +2382,7 @@ export function packDeck(
         leftover: 0,
         separation: 0,
         overCapacity: 0,
+        tooTall: 0,
       }
       stat.leftover += remaining
       unplacedStats.set(item.id, stat)
@@ -2286,6 +2396,7 @@ export function packDeck(
     if (stat.noSpace > 0) reasons.push(`Недостаточно свободного места (${stat.noSpace} ед.)`)
     if (stat.separation > 0) reasons.push(`Нарушает сепарацию груза (${stat.separation} ед.)`)
     if (stat.overCapacity > 0) reasons.push(`Превышен лимит веса судна (${stat.overCapacity} ед.)`)
+    if (stat.tooTall > 0) reasons.push(`Выше просвета под «${stat.tooTallUnder}» (${stat.tooTall} ед.)`)
     if (stat.leftover > 0) reasons.push(`Не вместилось (${stat.leftover} ед.)`)
     result.unplaced.push({
       itemId: stat.id,
@@ -2914,11 +3025,44 @@ export function lashingPointExclusionRects(
   return points.map((p) => ({ x: p.x - r, y: p.y - r, width: r * 2, length: r * 2 }))
 }
 
-// An obstacle's keep-clear distance: what it has, never below nothing.
-export function zoneMargin(z: { margin?: number }): number {
+// An obstacle's keep-clear distance: what it has, never below nothing. One
+// over the deck keeps nothing clear round it: cargo stands under it.
+export function zoneMargin(z: { margin?: number; kind?: ObstacleKind }): number {
+  if (z.kind === 'overhead') return 0
   const m = z.margin
   return typeof m === 'number' && Number.isFinite(m) && m > 0 ? m : 0
 }
+
+// An obstacle over the deck rather than on it — a walkway, a crane's boom at
+// rest, a platform (spec 2026-12-09): it takes no deck, cargo stands under
+// it as high as the room under it (its `height`), no higher.
+export const isOverheadZone = (z: { kind?: ObstacleKind }) => z.kind === 'overhead'
+
+// The lowest room over a footprint, among the obstacles over the deck it
+// stands under (at its edge isn't under), and which one; none when it stands
+// under none with its room given.
+export function overheadOver(
+  rect: { x: number; y: number; width: number; length: number },
+  zones: readonly RestrictionZone[] | undefined
+): { room: number; zone: RestrictionZone } | null {
+  let lowest: { room: number; zone: RestrictionZone } | null = null
+  const corners = [
+    { x: rect.x, y: rect.y },
+    { x: rect.x + rect.width, y: rect.y },
+    { x: rect.x + rect.width, y: rect.y + rect.length },
+    { x: rect.x, y: rect.y + rect.length },
+  ]
+  for (const z of zones ?? []) {
+    if (!isOverheadZone(z) || z.height === undefined || !Number.isFinite(z.height)) continue
+    if (rect.x + rect.width <= z.x || z.x + z.width <= rect.x || rect.y + rect.length <= z.y || z.y + z.length <= rect.y) continue
+    if (!polygonsOverlap(corners, restrictionZonePolygon(z))) continue
+    if (!lowest || z.height < lowest.room) lowest = { room: z.height, zone: z }
+  }
+  return lowest
+}
+
+// A stack's height: a tier's (a mixed stack's average) times its tiers.
+export const stackHeightOf = (p: { height: number; stackedCount: number }) => Math.max(0, toFinite(p.height, 0)) * Math.max(1, p.stackedCount)
 
 // The convex hull of points (monotone chain), counter-clockwise, without
 // repeated or collinear points.
@@ -3010,6 +3154,7 @@ export function clipToDeckRect(poly: { x: number; y: number }[], width: number, 
 // distance in: its own cells (polygonInsideRects, which cover it on the
 // safe side), each grown by the distance — they cover the grown obstacle.
 export function restrictionZoneSlabs(z: RestrictionZone, deckWidth: number, deckLength: number): Rect[] {
+  if (isOverheadZone(z)) return []
   const m = zoneMargin(z)
   const cells = polygonInsideRects(restrictionZonePolygon(z), deckWidth, deckLength)
   return m === 0 ? cells : cells.map((r) => ({ x: r.x - m, y: r.y - m, width: r.width + 2 * m, height: r.height + 2 * m }))
@@ -3033,6 +3178,8 @@ export function restrictionZoneExclusions(zones: RestrictionZone[]): {
   keepClear: boolean
 }[] {
   return zones.flatMap((z) => {
+    // Over the deck: it blocks no footprint, only height (overheadOver).
+    if (isOverheadZone(z)) return []
     const margin = zoneMargin(z)
     const pieces = zoneKeepClearPieces(z)
     return pieces.map((piece, i) => {
@@ -3830,6 +3977,11 @@ function markManualConflicts(
       p.conflict = 'В зоне ограничения'
     } else if (collidesWithClearance(p, placed.filter((o) => o !== p), gap)) {
       p.conflict = 'Пересекается с другим грузом или его зоной отступа'
+    } else {
+      // Under an obstacle over the deck (spec 2026-12-09), higher than the
+      // room under it.
+      const over = overheadOver({ x: rect.x, y: rect.y, width: rect.width, length: rect.height }, zones)
+      if (over && stackHeightOf(p) > over.room + 1e-9) p.conflict = `Выше просвета под «${over.zone.name}»`
     }
   }
 }

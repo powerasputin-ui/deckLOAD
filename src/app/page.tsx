@@ -693,7 +693,7 @@ export default function Home() {
     if (!activeStampId) return null
     const it = items.find((x) => x.id === activeStampId)
     if (!it) return null
-    return { id: it.id, width: it.width, length: it.length, color: it.color, name: it.name, weight: it.weight, shape: it.shape, outline: it.outline }
+    return { id: it.id, width: it.width, length: it.length, height: it.height, color: it.color, name: it.name, weight: it.weight, shape: it.shape, outline: it.outline }
   }, [activeStampId, items])
 
   // NOTE: deck-geometry changes (gap/boardOffset/width/length/clearance) no
@@ -886,6 +886,8 @@ export default function Home() {
     patchAutoStack,
     checkStackHeight,
     checkLayerChange,
+    addLayerRoomProblem,
+    roomProblem,
     handleLayerChangePinned,
     handleRemovePinned,
     removePinUnits,
@@ -906,6 +908,7 @@ export default function Home() {
     pinnedPlacements,
     checkLayerChange,
     checkStackHeight,
+    roomProblem,
   })
   const { modeSwitchPrompt, setModeSwitchPrompt, switchToManual, switchToAuto, handleModeChange } = useModeSwitch({
     mode,
@@ -1274,8 +1277,10 @@ export default function Home() {
     // takes one off another stack, and the handler explains anything else.
     const ownLayers = record?.composition ? placementLayersOfItem(record, source.itemId) : layers
     const add = checkLayerChange(source.itemId, ownLayers, 1, record?.id)
-    const addBlocked = ownLayers + 1 > add.maxPhys
-    const addReason = item && !(item.height > 0) ? 'У груза не задана высота' : add.reason
+    // Under an obstacle over the deck, the room there too (spec 2026-12-09).
+    const addRoom = addLayerRoomProblem({ ...(record ?? source), layers })
+    const addBlocked = ownLayers + 1 > add.maxPhys || !!addRoom
+    const addReason = item && !(item.height > 0) ? 'У груза не задана высота' : (addRoom ?? add.reason)
     const unit = UNIT_LABEL[deck.unit]
     const rotateBlocked = rotationBlockReason(record ?? source)
     const pipePile = item && item.shape === 'cylinder' && drawsAsPipe({ shape: item.shape, width: item.width, length: item.length, height: item.height }) ? item : undefined

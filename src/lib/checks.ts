@@ -127,6 +127,9 @@ export interface PlanFacts {
     // no height given.
     untyped: number
     noHeight: number
+    // Obstacles over the deck with no room under them given, by name: cargo
+    // under them isn't held to a height (spec 2026-12-09).
+    noRoom?: string[]
   }
   lashing: {
     // Stacks with lashing points attached, and those of them short of
@@ -241,16 +244,19 @@ export function buildChecks(f: PlanFacts): Check[] {
     }
   }
 
-  // Ограничения палубы: no obstacles checked against the deck, no green.
+  // Ограничения палубы: no obstacles checked against the deck, no green —
+  // nor with the room under one over the deck not given.
   if (f.deckSurvey) {
     const state = f.deckSurvey.state
+    const noRoom = f.deckSurvey.noRoom ?? []
+    const roomMissing = noRoom.length > 0 ? `не задан просвет под «${noRoom[0]}»${noRoom.length > 1 ? ` и ещё ${noRoom.length - 1}` : ''}` : undefined
     checks.push({
       id: 'deck-survey',
       title: 'Ограничения палубы',
       target: 'vessel',
       targetStep: 'obstacles',
-      status: state.status === 'confirmed' ? 'ok' : 'none',
-      detail: upperFirst(deckSurveyLine(state)),
+      status: state.status !== 'confirmed' ? 'none' : roomMissing ? 'warn' : 'ok',
+      detail: upperFirst(state.status === 'confirmed' && roomMissing ? roomMissing : deckSurveyLine(state)),
     })
   }
 
@@ -480,6 +486,7 @@ export function checkDetails(f: PlanFacts, id: CheckId): CheckDetails {
     lines.push({ status: 'info', text: `Препятствий на палубе: ${d.obstacles}` })
     if (d.untyped > 0) lines.push({ status: 'info', text: `Без типа: ${d.untyped}` })
     if (d.noHeight > 0) lines.push({ status: 'info', text: `Без высоты: ${d.noHeight}` })
+    for (const name of d.noRoom ?? []) lines.push({ status: 'warn', text: `«${name}»: не задан просвет — высота груза под ним не проверяется` })
   }
   // The cargo itself, not a trip's: what fits nowhere, or waits to be placed.
   if (id === 'capacity')

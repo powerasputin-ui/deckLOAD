@@ -360,6 +360,17 @@ describe('buildPlanPdf', () => {
     expect(texts).not.toContain('Кран')
   })
 
+  // Spec 2026-12-09: over the deck, its height is the room under it, and
+  // nothing is kept clear round it.
+  it('gives an obstacle over the deck its room on the sheet, no distance', () => {
+    const items = createDemoItems(genId)
+    const deck = {
+      ...DEMO_DECK,
+      restrictionZones: [{ id: 'w', name: 'Мосток', shapeType: 'rect', x: 0, y: 2, width: 2, length: 10, kind: 'overhead', height: 2.5, margin: 0.5 }],
+    } as DeckConfig
+    expect(buildPlanPdf(input(deck, items)).deckSheet!.rows).toEqual([['1', 'Мосток', 'Над палубой', '2', '0', '10×2', 'просвет 2.5', '—']])
+  })
+
   it('lays the sheets out: a sheet per trip and the totals, each numbered «Лист K из L»', () => {
     const items: CargoItem[] = [
       { id: genId(), name: 'Труба', width: 1, length: 1, height: 1, quantity: 30, color: '#000', allowRotation: true, weight: 500, category: 'Металлопродукция' },

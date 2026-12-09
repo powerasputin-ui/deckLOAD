@@ -340,9 +340,9 @@ export default function Deck3DView({
             no height given lies flat and see-through. Not clickable: they
             are the deck's, edited in «Судно». */}
         {obstacles.map((o) => (
-          <mesh key={o.key} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} raycast={() => null}>
+          <mesh key={o.key} rotation={[-Math.PI / 2, 0, 0]} position={[0, o.lift, 0]} raycast={() => null}>
             <extrudeGeometry args={[new THREE.Shape(o.points.map((p) => new THREE.Vector2(p.x, p.y))), { depth: o.height, bevelEnabled: false }]} />
-            <meshStandardMaterial color={o.color} transparent={!o.heightGiven} opacity={o.heightGiven ? 1 : 0.55} {...SURFACE} />
+            <meshStandardMaterial color={o.color} transparent={!o.heightGiven || o.lift > 0} opacity={!o.heightGiven ? 0.55 : o.lift > 0 ? 0.7 : 1} {...SURFACE} />
             <Outline color={palette.deckOutline} />
           </mesh>
         ))}

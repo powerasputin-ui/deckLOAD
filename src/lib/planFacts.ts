@@ -35,6 +35,7 @@ import { fmtNumber } from './utils'
 import { autoPlacementKey } from './stackSelection'
 import type { PlanFacts, StackRef, TripFacts, TripFindings, TripStability } from './checks'
 import { deckSurveyState } from './deckSurvey'
+import { overheadsWithoutRoom } from './obstacles'
 
 export interface PlanInput {
   mode: 'auto' | 'manual'
@@ -105,7 +106,8 @@ export function gatherPlanFacts(p: PlanInput): PlanFacts {
       state: deckSurveyState(deck),
       obstacles: deck.restrictionZones?.length ?? 0,
       untyped: (deck.restrictionZones ?? []).filter((z) => z.kind === undefined).length,
-      noHeight: (deck.restrictionZones ?? []).filter((z) => z.height === undefined && z.kind !== 'passage').length,
+      noHeight: (deck.restrictionZones ?? []).filter((z) => z.height === undefined && z.kind !== 'passage' && z.kind !== 'overhead').length,
+      noRoom: overheadsWithoutRoom(deck.restrictionZones).map((z) => z.name),
     },
     lashing: {
       securedStacks: records.filter((r) => !isQuarantined(r) && lashingVerdict(r, deck, items) !== 'none').length,

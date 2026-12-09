@@ -89,6 +89,22 @@ describe('«Ограничения палубы» among the checks', () => {
     expect(checkOf({ ...checked, restrictionZones: [{ ...crane, x: 5 }] }).check.status).toBe('none')
   })
 
+  // Spec 2026-12-09: with no room given under an obstacle over the deck,
+  // cargo under it isn't held to a height — checked or not, no green.
+  it('warns of an obstacle over the deck with no room under it given', () => {
+    const walkway = { id: 'w', name: 'Мосток', shapeType: 'rect' as const, x: 0, y: 0, width: 2, length: 8, kind: 'overhead' as const }
+    const base = deck({ survey: { source: 'drawing' }, restrictionZones: [walkway] })
+    const checked = { ...base, survey: confirmDeckSurvey(base, 'Иванов', day) }
+    expect(checkOf(checked).check).toMatchObject({ status: 'warn', detail: 'Не задан просвет под «Мосток»' })
+    expect(checkOf(checked).details.lines.map((l) => [l.status, l.text])).toEqual([
+      ['info', 'Препятствий на палубе: 1'],
+      ['warn', '«Мосток»: не задан просвет — высота груза под ним не проверяется'],
+    ])
+    expect(checkOf(base).check.status).toBe('none')
+    const given = { ...base, restrictionZones: [{ ...walkway, height: 2.5 }] }
+    expect(checkOf({ ...given, survey: confirmDeckSurvey(given, 'Иванов', day) }).check.status).toBe('ok')
+  })
+
   it('lists what the obstacles leave unsaid', () => {
     const d = deck({ restrictionZones: [crane, { id: 'o', name: 'Старое', shapeType: 'oval', x: 6, y: 6, width: 1, length: 1 }] })
     expect(checkOf(d).details.lines.map((l) => l.text)).toEqual(['Препятствий на палубе: 2', 'Без типа: 1', 'Без высоты: 1'])

@@ -27,6 +27,7 @@ import {
   computeGridStep,
   decomposePipePyramid,
   erodePolygon,
+  isOverheadZone,
   pipePyramidSpreadMargin,
   restrictionZonePolygon,
   zoneKeepClearPieces,
@@ -210,8 +211,10 @@ export function buildPlanDrawing(input: PlanDrawingInput): PlanDrawing {
     if (pieces.length === 1) shapes.push({ kind: 'poly', points: pieces[0], stroke: { color: INK_2, width: 0.5, dash: [3, 2] } })
   }
 
-  // Obstacles: grey, hatched, outlined.
+  // Obstacles: grey, hatched, outlined. One over the deck is drawn over the
+  // cargo below.
   for (const zone of deck.restrictionZones ?? []) {
+    if (isOverheadZone(zone)) continue
     const points = restrictionZonePolygon(zone).map((p) => at(p.x, p.y))
     shapes.push({ kind: 'poly', points, fill: OBSTACLE_FILL })
     shapes.push(...hatch(points, LINE_STRONG, 0.5, 4, 45))
@@ -303,6 +306,13 @@ export function buildPlanDrawing(input: PlanDrawingInput): PlanDrawing {
     callouts.add(s.key)
   }
 
+  // Obstacles over the deck (spec 2026-12-09): cargo stands under them, so
+  // over it, long-dashed like a line out of sight on a drawing.
+  for (const zone of deck.restrictionZones ?? []) {
+    if (!isOverheadZone(zone)) continue
+    shapes.push({ kind: 'poly', points: restrictionZonePolygon(zone).map((p) => at(p.x, p.y)), stroke: { color: INK_2, width: 0.9, dash: [6, 3] } })
+  }
+
   // Zone and obstacle names over the cargo, on a white ground, where they fit.
   zones.forEach((z, i) => {
     const r = rectOf(z)
@@ -321,10 +331,13 @@ export function buildPlanDrawing(input: PlanDrawingInput): PlanDrawing {
   } else for (const zone of deck.restrictionZones ?? []) {
     if (!zone.name) continue
     const r = boundsOf(restrictionZonePolygon(zone).map((p) => at(p.x, p.y)))
-    const w = estimateTextWidth(zone.name, 7) + 4
-    if (w <= r.w && 9 <= r.h) {
+    // Over the deck, the room under it with the name where both fit.
+    const room = isOverheadZone(zone) ? (zone.height !== undefined ? `просвет ${fmtNumber(zone.height)} ${UNIT_LABEL[deck.unit]}` : 'просвет не задан') : undefined
+    const text = [room ? `${zone.name} · ${room}` : undefined, zone.name].find((t) => t && estimateTextWidth(t, 7) + 4 <= r.w)
+    if (text && 9 <= r.h) {
+      const w = estimateTextWidth(text, 7) + 4
       shapes.push({ kind: 'rect', x: r.x + (r.w - w) / 2, y: r.y + r.h / 2 - 4.5, w, h: 9, fill: WHITE })
-      shapes.push({ kind: 'text', x: r.x + r.w / 2, y: r.y + r.h / 2, text: zone.name, size: 7, color: INK, anchor: 'middle' })
+      shapes.push({ kind: 'text', x: r.x + r.w / 2, y: r.y + r.h / 2, text, size: 7, color: INK, anchor: 'middle' })
     }
   }
 

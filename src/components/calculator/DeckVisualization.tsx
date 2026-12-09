@@ -44,6 +44,9 @@ import {
   type RestrictionZone,
   type RestrictionZoneShape,
   restrictionZoneExclusions,
+  isOverheadZone,
+  overheadOver,
+  stackHeightOf,
   zoneKeepClearPieces,
   zoneMargin,
   clipToDeckRect,
@@ -131,7 +134,7 @@ interface DeckVisualizationProps {
   hoveredItemId: string | null
   onHover: (id: string | null) => void
   mode: 'auto' | 'manual'
-  activeStamp: { id: string; width: number; length: number; color: string; name: string; weight?: number; shape?: PlacedItem['shape']; outline?: { x: number; y: number }[] } | null
+  activeStamp: { id: string; width: number; length: number; height?: number; color: string; name: string; weight?: number; shape?: PlacedItem['shape']; outline?: { x: number; y: number }[] } | null
   stampRotated: boolean
   // Why the armed cargo can't be put down anywhere — all of it is placed,
   // or the deck's cargo limit is reached (the page decides; spec 7.1). The
@@ -1805,6 +1808,16 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
       selfMargin
     )
 
+  // A dragged column higher than the room under an obstacle over the deck
+  // stops short of it (spec 2026-12-09).
+  const tooHighUnderOverhead = (
+    at: { x: number; y: number; width: number; length: number },
+    column: { height: number; stackedCount: number } | undefined
+  ) => {
+    const over = column && restrictionZones?.length ? overheadOver(at, restrictionZones) : null
+    return !!over && stackHeightOf(column!) > over.room + 1e-9
+  }
+
   const handlePointerMove = (e: React.PointerEvent) => {
     if (panDrag) {
       const svg = svgRef.current
@@ -1951,7 +1964,7 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
           )
           const resolvedTarget = { x: resolved.x, y: resolved.y, width: mp.width, length: mp.length, rotated: mp.rotated, outline: draggedRendered?.outline, clearanceMargin: mp.clearanceMargin, shape: draggedRendered?.shape, height: draggedRendered?.height, stackedCount: draggedRendered?.stackedCount }
           const insideDeck = !usableOutline || rectInsidePolygon(resolvedTarget, usableOutline)
-          if (insideDeck && !collidesWithClearance(resolvedTarget, preciseOthers, gap)) {
+          if (insideDeck && !collidesWithClearance(resolvedTarget, preciseOthers, gap) && !tooHighUnderOverhead(resolvedTarget, draggedRendered)) {
             setDragPreviewPos({ x: resolved.x, y: resolved.y })
             scheduleDragCommit(dragState.id, resolved.x, resolved.y, 'manual')
           }
@@ -2186,7 +2199,7 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
         )
         const resolvedTarget = { x: resolved.x, y: resolved.y, width: pin.width, length: pin.length, rotated: pin.rotated, outline: draggedRendered?.outline, clearanceMargin: pin.clearanceMargin, shape: draggedRendered?.shape, height: draggedRendered?.height, stackedCount: draggedRendered?.stackedCount }
         const insideDeck = !usableOutline || rectInsidePolygon(resolvedTarget, usableOutline)
-        if (insideDeck && !collidesWithClearance(resolvedTarget, preciseOthers, gap)) {
+        if (insideDeck && !collidesWithClearance(resolvedTarget, preciseOthers, gap) && !tooHighUnderOverhead(resolvedTarget, draggedRendered)) {
           setDragPreviewPos({ x: resolved.x, y: resolved.y })
           scheduleDragCommit(pinId, resolved.x, resolved.y, 'pin')
         }
@@ -2395,6 +2408,8 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
     rotated: stampTurned,
     outline: activeStamp?.outline,
     category: activeStamp ? categoryByItemId?.get(activeStamp.id) : undefined,
+    // A click puts one unit down.
+    stackHeight: activeStamp?.height,
   })
   const stampSurroundings = (): PlacementSurroundings => ({
     // In auto mode the packer moves the armed cargo's own stacks it placed
@@ -2917,6 +2932,7 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
           const zh = screenSpanH(z.width, z.length)
           const isSelected = selectedRestrictionZoneId === z.id
           const interactive = !!onUpdateRestrictionZone
+          const overhead = isOverheadZone(z)
           const corners: { key: 'nw' | 'ne' | 'sw' | 'se'; cx: number; cy: number }[] = [
             { key: 'nw', cx: zx, cy: zy },
             { key: 'ne', cx: zx + zw, cy: zy },
@@ -2949,12 +2965,16 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
               )}
               <polygon
                 data-restriction-zone={z.id}
+                data-overhead={overhead || undefined}
                 points={points}
-                fill="url(#obstacle-hatch)"
-                stroke={palette.danger}
+                // Over the deck: cargo stands under it — no hatching, the
+                // outline long-dashed like a line out of sight on a drawing.
+                fill={overhead ? palette.ink2 : 'url(#obstacle-hatch)'}
+                fillOpacity={overhead ? 0.08 : undefined}
+                stroke={overhead ? palette.ink2 : palette.danger}
                 strokeOpacity={isSelected ? 1 : 0.8}
                 strokeWidth={isSelected ? 2 : 1.5}
-                strokeDasharray="5 3"
+                strokeDasharray={overhead ? '10 4' : '5 3'}
                 style={{ cursor: interactive ? 'move' : 'default' }}
                 onPointerDown={
                   interactive
@@ -2974,7 +2994,7 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
                     : undefined
                 }
               />
-              {zw > 24 * labelPx && zh > 16 * labelPx && (
+              {!overhead && zw > 24 * labelPx && zh > 16 * labelPx && (
                 <text
                   x={zx + zw / 2}
                   y={zy + zh / 2 - (isSelected ? 7 * labelPx : 0)}
@@ -2999,7 +3019,7 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
                   fontSize={12 * labelPx}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  fill={palette.danger}
+                  fill={overhead ? palette.ink2 : palette.danger}
                   className="select-none pointer-events-none font-mono"
                 >
                   {fmt(z.width)} × {fmt(z.length)} {UNIT_LABEL[unit]}
@@ -3630,6 +3650,49 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
             />
           )
         })}
+
+        {/* An obstacle over the deck (spec 2026-12-09) is over the cargo
+            under it: its outline and its room drawn over the stacks, on a
+            halo of the deck, so a stack under it doesn't hide it. */}
+        {restrictionZones?.some(isOverheadZone) && (
+          <g data-overhead-overlay className="pointer-events-none">
+            {restrictionZones.filter(isOverheadZone).map((z) => {
+              const points = restrictionZonePolygon(z)
+                .map((p) => {
+                  const { sx, sy } = deckToScreen(p.x, p.y)
+                  return `${sx},${sy}`
+                })
+                .join(' ')
+              const { sx: zx, sy: zy } = rectOrigin(z.x, z.y, z.width)
+              const zw = screenSpanW(z.width, z.length)
+              const zh = screenSpanH(z.width, z.length)
+              const room = z.height !== undefined ? `просвет ${fmt(z.height)} ${UNIT_LABEL[unit]}` : 'просвет не задан'
+              const text = `${z.name} · ${room}`
+              const fits = (t: string) => measureTextWidth(t, 12, 600) + 8 <= zw / labelPx && zh > 16 * labelPx
+              const label = fits(text) ? text : fits(room) ? room : null
+              return (
+                <g key={`overhead-${z.id}`} data-overhead-zone={z.id}>
+                  <polygon points={points} fill="none" stroke={palette.ink2} strokeWidth={1.5} strokeDasharray="10 4" />
+                  {label && (
+                    <text
+                      x={zx + zw / 2}
+                      y={zy + zh / 2}
+                      fontSize={12 * labelPx}
+                      fontWeight={600}
+                      textAnchor="middle"
+                      dominantBaseline="middle"
+                      fill={z.height === undefined ? palette.danger : palette.ink2}
+                      style={{ paintOrder: 'stroke', stroke: palette.deck, strokeWidth: 3 * labelPx, strokeLinejoin: 'round' }}
+                      className="select-none"
+                    >
+                      {label}
+                    </text>
+                  )}
+                </g>
+              )
+            })}
+          </g>
+        )}
 
         {/* A load zone's limit — and its load, when over it — over the stacks,
             on a halo of the deck: a stack in the zone's corner used to cut

@@ -2,7 +2,7 @@ import jsPDF from 'jspdf'
 import { drawsAsPipe, pipeTiers } from './pipeDrawing'
 import { autoTable } from 'jspdf-autotable'
 import type { CargoItem, ManualPlacement, PackingResult, PinnedPlacement } from './packing'
-import { assessLashingRequirement, computeZoneLoads, DEFAULT_WIRE_ROPE_TYPE, WIRE_ROPE_SPECS, type WireRopeType } from './packing'
+import { assessLashingRequirement, computeZoneLoads, DEFAULT_WIRE_ROPE_TYPE, isOverheadZone, WIRE_ROPE_SPECS, type WireRopeType } from './packing'
 import type { DeckConfig } from '@/store/calculator'
 import { UNIT_LABEL } from './units'
 import { fmtNumber, fmtTonnes, pluralRu } from './utils'
@@ -655,8 +655,9 @@ export function buildPlanPdf(input: PlanPdfInput): PlanPdfModel {
               short(at.fromStern),
               short(at.fromPort),
               `${short(z.length)}×${short(z.width)}${z.shapeType === 'custom' ? ' (контур)' : ''}`,
-              z.height !== undefined ? short(z.height) : '—',
-              z.margin ? short(z.margin) : '—',
+              // Over the deck, the room under it; nothing kept round it.
+              z.height === undefined ? '—' : isOverheadZone(z) ? `просвет ${short(z.height)}` : short(z.height),
+              !isOverheadZone(z) && z.margin ? short(z.margin) : '—',
             ]
           }),
         }

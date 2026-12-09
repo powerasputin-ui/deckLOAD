@@ -1,13 +1,13 @@
 'use client'
 
 import { useState } from 'react'
-import { Anchor, Ban, Circle, Diamond, MessageSquare, Pencil, Plug, Ruler, ShieldAlert, ShieldCheck, Square, Trash2, Triangle } from 'lucide-react'
+import { Anchor, ArrowUpToLine, Ban, Circle, Diamond, MessageSquare, Pencil, Plug, Ruler, ShieldAlert, ShieldCheck, Square, Trash2, Triangle } from 'lucide-react'
 import { PanelBlock } from '@/components/shell/SectionPanel'
 import { NumberField } from '@/components/calculator/NumberField'
 import { TextField } from '@/components/calculator/TextField'
 import { Input } from '@/components/ui/input'
 import { useCalculator, UNIT_LABEL } from '@/store/calculator'
-import type { RestrictionZoneShape } from '@/lib/packing'
+import { isOverheadZone, type RestrictionZoneShape } from '@/lib/packing'
 import { cn, fmtNumber } from '@/lib/utils'
 import { OBSTACLE_KINDS, OBSTACLE_KIND_LABEL, isObstacleKind, newTypedObstacle, obstacleCornerFor, obstacleKindOf, obstacleKindPatch, obstaclePosition } from '@/lib/obstacles'
 import { DECK_SURVEY_SOURCE_LABEL, deckSurveyLine, deckSurveyState } from '@/lib/deckSurvey'
@@ -86,7 +86,10 @@ export function ObstaclesBlock() {
   return (
     <PanelBlock title="Препятствия" fold="obstacles">
       <DeckSurveyBox />
-      <Hint>Груз в препятствие и в его запас не ставится — ни вручную, ни авторасстановкой.</Hint>
+      <Hint>
+        Груз в препятствие и в его запас не ставится — ни вручную, ни авторасстановкой. Под препятствие «Над палубой» (мосток, стрела
+        крана по-походному) — не выше просвета под ним.
+      </Hint>
       <div role="group" aria-label="Нарисовать препятствие" className="flex flex-wrap gap-1.5">
         {SHAPES.map(({ shapeType, label, Icon }) => (
           <ToolButton key={shapeType} label={label} pressed={drawingShape === shapeType} onClick={() => setDrawingShape(drawingShape === shapeType ? null : shapeType)}>
@@ -117,10 +120,17 @@ export function ObstaclesBlock() {
             }
             const at = obstaclePosition(z, deck)
             const field = 'h-7 w-14 px-1.5 text-right text-xs tabular-nums'
+            // Over the deck: cargo stands under it, its height is the room
+            // under it, nothing is kept clear round it.
+            const overhead = isOverheadZone(z)
             return (
               <li key={z.id} className="space-y-1 rounded-md border border-line p-1.5" data-obstacle={z.id}>
                 <div className="flex items-center gap-1.5">
-                  <Ban className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden="true" />
+                  {overhead ? (
+                    <ArrowUpToLine className="h-3.5 w-3.5 shrink-0 text-ink-2" aria-hidden="true" />
+                  ) : (
+                    <Ban className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden="true" />
+                  )}
                   <TextField
                     label={`Название препятствия «${z.name}»`}
                     value={z.name}
@@ -166,9 +176,9 @@ export function ObstaclesBlock() {
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1 pl-5 text-xs text-ink-2">
-                  высота
+                  {overhead ? 'просвет под ним' : 'высота'}
                   <NumberField
-                    aria-label={`Высота «${z.name}», ${u}`}
+                    aria-label={overhead ? `Просвет под «${z.name}», ${u}` : `Высота «${z.name}», ${u}`}
                     value={z.height}
                     min={0}
                     placeholder="—"
@@ -176,14 +186,18 @@ export function ObstaclesBlock() {
                     onClear={() => updateZone(z.id, { height: undefined })}
                     className={field}
                   />
-                  запас
-                  <NumberField
-                    aria-label={`Запас вокруг «${z.name}», ${u}`}
-                    value={z.margin ?? 0}
-                    min={0}
-                    onCommit={(v) => updateZone(z.id, { margin: v > 0 ? v : undefined })}
-                    className={field}
-                  />
+                  {!overhead && (
+                    <>
+                      запас
+                      <NumberField
+                        aria-label={`Запас вокруг «${z.name}», ${u}`}
+                        value={z.margin ?? 0}
+                        min={0}
+                        onCommit={(v) => updateZone(z.id, { margin: v > 0 ? v : undefined })}
+                        className={field}
+                      />
+                    </>
+                  )}
                   {u}
                 </div>
               </li>

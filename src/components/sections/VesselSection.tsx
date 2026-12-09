@@ -21,6 +21,7 @@ import { JackUpDataBlock, JackUpReportBlock, JackUpTransfersBlock } from '@/comp
 import type { JackUpResult } from '@/lib/jackUp'
 import { appliedVessel } from '@/lib/vesselLibrary'
 import { deckSurveyState } from '@/lib/deckSurvey'
+import { overheadsWithoutRoom } from '@/lib/obstacles'
 import type { VesselTemplate } from '@/lib/vesselTemplates'
 import type { CheckStatus } from '@/lib/checks'
 import type { StatusLineInput } from '@/lib/statusLine'
@@ -104,6 +105,7 @@ export function VesselSection({
       zones: deck.loadZones?.length ?? 0,
       obstacles: deck.restrictionZones?.length ?? 0,
       obstacleSurvey: deckSurveyState(deck).status,
+      obstacleNoRoom: overheadsWithoutRoom(deck.restrictionZones).length,
       photo: !!deck.backgroundImage,
       sockets: deck.powerSockets?.length ?? 0,
       lashingPoints: (deck.lashingPoints ?? []).filter((p) => !p.placementId).length,

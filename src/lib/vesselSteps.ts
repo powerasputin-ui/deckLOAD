@@ -87,6 +87,8 @@ export interface VesselStepsInput {
     obstacles: number
     // Whether someone checked the obstacles against the deck (deckSurvey.ts).
     obstacleSurvey?: 'confirmed' | 'changed' | 'unconfirmed'
+    // Obstacles over the deck with no room under them given.
+    obstacleNoRoom?: number
     photo: boolean
     sockets: number
     // Lashing points on the deck tied to no stack.
@@ -169,8 +171,8 @@ export function vesselSteps(s: VesselStepsInput): Record<VesselStepId, VesselSte
     obstacles: {
       summary: `${count(d.obstacles, 'препятствие', 'препятствия', 'препятствий')} · ${
         d.obstacleSurvey === 'confirmed' ? 'сверены' : d.obstacleSurvey === 'changed' ? 'изменены после сверки' : 'не сверены'
-      }`,
-      status: d.obstacleSurvey === 'confirmed' ? 'ok' : d.obstacleSurvey === 'changed' ? 'warn' : undefined,
+      }${d.obstacleNoRoom ? ' · просвет не задан' : ''}`,
+      status: d.obstacleSurvey === 'changed' || (d.obstacleSurvey === 'confirmed' && d.obstacleNoRoom) ? 'warn' : d.obstacleSurvey === 'confirmed' ? 'ok' : undefined,
     },
     photo: { summary: d.photo ? 'загружено' : 'нет' },
     sockets: { summary: count(d.sockets, 'розетка', 'розетки', 'розеток') },

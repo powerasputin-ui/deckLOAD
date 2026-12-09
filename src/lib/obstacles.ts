@@ -7,7 +7,7 @@
 import type { ObstacleKind, RestrictionZone } from './packing'
 import { convertLength, type Unit } from './units'
 
-export const OBSTACLE_KINDS: readonly ObstacleKind[] = ['crane', 'ladder', 'hatch', 'vent', 'bollard', 'passage', 'other']
+export const OBSTACLE_KINDS: readonly ObstacleKind[] = ['crane', 'ladder', 'hatch', 'vent', 'bollard', 'passage', 'overhead', 'other']
 
 export const OBSTACLE_KIND_LABEL: Record<ObstacleKind, string> = {
   crane: 'Кран',
@@ -16,6 +16,7 @@ export const OBSTACLE_KIND_LABEL: Record<ObstacleKind, string> = {
   vent: 'Вентиляция, трубы',
   bollard: 'Кнехты',
   passage: 'Проход',
+  overhead: 'Над палубой',
   other: 'Прочее',
 }
 
@@ -27,10 +28,18 @@ export const OBSTACLE_DEFAULT_MARGIN_M: Record<ObstacleKind, number> = {
   vent: 0.3,
   bollard: 0.3,
   passage: 0,
+  // Over the deck (a walkway, a boom at rest): cargo stands under it, as high
+  // as the room under it (packing.ts overheadOver) — nothing kept round it.
+  overhead: 0,
   other: 0,
 }
 
 export const obstacleKindOf = (z: { kind?: ObstacleKind }): ObstacleKind => z.kind ?? 'other'
+
+// Obstacles over the deck with no room under them given: cargo under one
+// isn't held to a height there (packing.ts overheadOver).
+export const overheadsWithoutRoom = (zones: readonly RestrictionZone[] | undefined): RestrictionZone[] =>
+  (zones ?? []).filter((z) => z.kind === 'overhead' && z.height === undefined)
 
 export const isObstacleKind = (v: unknown): v is ObstacleKind => typeof v === 'string' && (OBSTACLE_KINDS as readonly string[]).includes(v)
 
@@ -41,11 +50,18 @@ export function defaultObstacleMargin(kind: ObstacleKind, unit: Unit): number {
 
 // The patch a change of kind makes: the new kind, and its starting distance
 // in place of the old one's — unless the user set a distance of their own,
-// which stays.
-export function obstacleKindPatch(z: Pick<RestrictionZone, 'kind' | 'margin'>, kind: ObstacleKind, unit: Unit): Pick<RestrictionZone, 'kind' | 'margin'> {
+// which stays. Over the deck or onto it, the height goes: over the deck it
+// is the room under the obstacle, on it the obstacle's own — a figure for
+// one is no figure for the other.
+export function obstacleKindPatch(
+  z: Pick<RestrictionZone, 'kind' | 'margin'>,
+  kind: ObstacleKind,
+  unit: Unit
+): Pick<RestrictionZone, 'kind' | 'margin' | 'height'> {
   const was = defaultObstacleMargin(obstacleKindOf(z), unit)
   const own = z.margin !== undefined && Math.abs(z.margin - was) > 1e-9
-  return { kind, margin: own ? z.margin : defaultObstacleMargin(kind, unit) || undefined }
+  const patch = { kind, margin: own ? z.margin : defaultObstacleMargin(kind, unit) || undefined }
+  return (obstacleKindOf(z) === 'overhead') !== (kind === 'overhead') ? { ...patch, height: undefined } : patch
 }
 
 // Where an obstacle is, as a stack's position is typed (spec 6.5, page.tsx
