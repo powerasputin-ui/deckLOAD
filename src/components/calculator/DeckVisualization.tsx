@@ -46,6 +46,7 @@ import {
   restrictionZoneExclusions,
   zoneKeepClearPieces,
   zoneMargin,
+  clipToDeckRect,
   restrictionZonePolygon,
   polygonArea,
 } from '@/lib/packing'
@@ -2926,7 +2927,13 @@ export const DeckVisualization = forwardRef<SVGSVGElement, DeckVisualizationProp
           // round, exactly where cargo may not stand for it. The pieces are
           // filled at full strength and the group made light as one, so
           // where they overlap reads the same.
-          const keepClear = zoneMargin(z) > 0 ? zoneKeepClearPieces(z).slice(1) : []
+          const keepClear =
+            zoneMargin(z) > 0
+              ? zoneKeepClearPieces(z)
+                  .slice(1)
+                  .map((piece) => clipToDeckRect(piece, deckWidth, deckLength))
+                  .filter((piece) => piece.length >= 3)
+              : []
           return (
             <g key={`rzone-${z.id}`}>
               {keepClear.length > 0 && (

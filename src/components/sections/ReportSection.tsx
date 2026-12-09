@@ -73,6 +73,7 @@ export function ReportSection({
                   </li>
                 ))}
                 {!model.platform && <li className="px-2 py-1.5 text-sm text-ink-2">Итого по операции</li>}
+                {model.deckSheet && <li className="px-2 py-1.5 text-sm text-ink-2">Ограничения палубы — для сверки на борту</li>}
               </ul>
             )}
           </>

@@ -333,6 +333,33 @@ describe('buildPlanPdf', () => {
     expect(tripChecks(facts, 1).find((c) => c.id === 'zones')?.status).toBe('ok')
   })
 
+  // Spec 2026-12-02: the deck's obstacles on a sheet of their own, for the
+  // crew to check on board.
+  it('adds a sheet of the deck\'s obstacles, numbered, with where each is, its size, height and distance', () => {
+    const items = createDemoItems(genId)
+    expect(buildPlanPdf(input({ ...DEMO_DECK } as DeckConfig, items)).deckSheet).toBeUndefined()
+    const deck = {
+      ...DEMO_DECK,
+      deckForwardIsPositiveY: false,
+      restrictionZones: [
+        { id: 'c', name: 'Кран', shapeType: 'rect', x: 1, y: 2, width: 2, length: 3, kind: 'crane', height: 4, margin: 0.5 },
+        { id: 'o', name: 'Старое', shapeType: 'oval', x: 5, y: 10, width: 1, length: 1 },
+      ],
+    } as DeckConfig
+    const sheet = buildPlanPdf(input(deck, items)).deckSheet!
+    expect(sheet.head).toEqual(['№', 'Препятствие', 'Тип', 'От кормы, м', 'От левого борта, м', 'Вдоль×поперёк, м', 'Высота, м', 'Запас, м'])
+    // The bow at the deck's low end: the crane's aft end is 15 m from the stern.
+    expect(sheet.rows).toEqual([
+      ['1', 'Кран', 'Кран', '15', '1', '3×2', '4', '0.5'],
+      ['2', 'Старое', '—', '9', '5', '1×1', '—', '—'],
+    ])
+    expect(sheet).toMatchObject({ survey: 'Ограничения палубы: не сверены с палубой', surveyOk: false })
+    // Each obstacle by its number on the drawing, no names.
+    const texts = sheet.drawing.shapes.flatMap((s) => (s.kind === 'text' ? [s.text] : []))
+    expect(texts).toEqual(expect.arrayContaining(['1', '2']))
+    expect(texts).not.toContain('Кран')
+  })
+
   it('lays the sheets out: a sheet per trip and the totals, each numbered «Лист K из L»', () => {
     const items: CargoItem[] = [
       { id: genId(), name: 'Труба', width: 1, length: 1, height: 1, quantity: 30, color: '#000', allowRotation: true, weight: 500, category: 'Металлопродукция' },
@@ -346,6 +373,17 @@ describe('buildPlanPdf', () => {
     pdf.addFont('PTSans-Bold.ttf', 'PTSans', 'bold')
     layOutPlanPdf(pdf, model, CARGO_HEAD_FOR('м'))
     expect(pdf.getNumberOfPages()).toBeGreaterThanOrEqual(model.trips.length + 1)
+    // With obstacles on the deck, one sheet more, after the totals.
+    const withObstacles = buildPlanPdf(
+      input({ ...DEMO_DECK, width: 4, length: 4, clearance: 0, restrictionZones: [{ id: 'c', name: 'Кран', shapeType: 'rect', x: 0, y: 0, width: 1, length: 1 }] } as DeckConfig, items)
+    )
+    const pdf2 = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' })
+    pdf2.addFileToVFS('PTSans-Regular.ttf', font('PTSans-Regular.ttf'))
+    pdf2.addFont('PTSans-Regular.ttf', 'PTSans', 'normal')
+    pdf2.addFileToVFS('PTSans-Bold.ttf', font('PTSans-Bold.ttf'))
+    pdf2.addFont('PTSans-Bold.ttf', 'PTSans', 'bold')
+    layOutPlanPdf(pdf2, withObstacles, CARGO_HEAD_FOR('м'))
+    expect(pdf2.getNumberOfPages()).toBe(pdf.getNumberOfPages() + 1)
   })
 })
 

@@ -31,6 +31,7 @@ import {
   restrictionZonePolygon,
   zoneKeepClearPieces,
   zoneMargin,
+  clipToDeckRect,
   zoneIdsOverlapping,
   type LoadZone,
   type PlacedItem,
@@ -110,6 +111,10 @@ export interface PlanDrawingInput {
   unknownMakeup?: ReadonlySet<string>
   // The box on the sheet the drawing fits into, centred.
   frame: { x: number; y: number; w: number; h: number }
+  // The deck sheet for the crew (spec 2026-12-02): each obstacle by its
+  // number in the sheet's table, always, rather than by its name where it
+  // fits.
+  obstacleNumbers?: boolean
 }
 
 // Paper's colours: the deck light enough to print, the rest from the
@@ -193,7 +198,14 @@ export function buildPlanDrawing(input: PlanDrawingInput): PlanDrawing {
   // the pieces of a hand-drawn one overlap reads the same — and, when it is
   // one piece, its dashed edge.
   for (const zone of deck.restrictionZones ?? []) {
-    const pieces = zoneMargin(zone) > 0 ? zoneKeepClearPieces(zone).slice(1).map((piece) => piece.map((p) => at(p.x, p.y))) : []
+    const pieces =
+      zoneMargin(zone) > 0
+        ? zoneKeepClearPieces(zone)
+            .slice(1)
+            .map((piece) => clipToDeckRect(piece, deck.width, deck.length))
+            .filter((piece) => piece.length >= 3)
+            .map((piece) => piece.map((p) => at(p.x, p.y)))
+        : []
     for (const points of pieces) shapes.push({ kind: 'poly', points, fill: KEEP_CLEAR_FILL })
     if (pieces.length === 1) shapes.push({ kind: 'poly', points: pieces[0], stroke: { color: INK_2, width: 0.5, dash: [3, 2] } })
   }
@@ -298,7 +310,15 @@ export function buildPlanDrawing(input: PlanDrawingInput): PlanDrawing {
     const text = `Зона ${i + 1} · ${load?.exceeded ? `${short(load.densityTPerM2)} из ` : ''}${short(z.maxLoadPerArea)} т/м²${zoneLevelSuffix(z.elevationM)}`
     shapes.push(...tag(text, r, load?.exceeded ? PROBLEM : INK_2))
   })
-  for (const zone of deck.restrictionZones ?? []) {
+  if (input.obstacleNumbers) {
+    ;(deck.restrictionZones ?? []).forEach((zone, i) => {
+      const r = boundsOf(restrictionZonePolygon(zone).map((p) => at(p.x, p.y)))
+      const text = String(i + 1)
+      const w = Math.max(11, estimateTextWidth(text, 8) + 5)
+      shapes.push({ kind: 'rect', x: r.x + r.w / 2 - w / 2, y: r.y + r.h / 2 - 5.5, w, h: 11, fill: WHITE, stroke: { color: INK, width: 0.75 } })
+      shapes.push({ kind: 'text', x: r.x + r.w / 2, y: r.y + r.h / 2, text, size: 8, color: INK, anchor: 'middle', bold: true })
+    })
+  } else for (const zone of deck.restrictionZones ?? []) {
     if (!zone.name) continue
     const r = boundsOf(restrictionZonePolygon(zone).map((p) => at(p.x, p.y)))
     const w = estimateTextWidth(zone.name, 7) + 4

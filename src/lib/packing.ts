@@ -2979,6 +2979,33 @@ export function zoneKeepClearPieces(z: RestrictionZone): { x: number; y: number 
   return [poly, ...poly.map((a, i) => convexHull(moved([a, poly[(i + 1) % poly.length]])))]
 }
 
+// A convex polygon cut to the rectangle [0, width] × [0, length]
+// (Sutherland–Hodgman): what of an obstacle's keep-clear piece is on the
+// deck, for drawing — past the deck's edge there is no cargo to keep off.
+export function clipToDeckRect(poly: { x: number; y: number }[], width: number, length: number): { x: number; y: number }[] {
+  const edges: [(p: { x: number; y: number }) => number, (a: { x: number; y: number }, b: { x: number; y: number }) => { x: number; y: number }][] = [
+    [(p) => p.x, (a, b) => ({ x: 0, y: a.y + ((b.y - a.y) * (0 - a.x)) / (b.x - a.x) })],
+    [(p) => width - p.x, (a, b) => ({ x: width, y: a.y + ((b.y - a.y) * (width - a.x)) / (b.x - a.x) })],
+    [(p) => p.y, (a, b) => ({ x: a.x + ((b.x - a.x) * (0 - a.y)) / (b.y - a.y), y: 0 })],
+    [(p) => length - p.y, (a, b) => ({ x: a.x + ((b.x - a.x) * (length - a.y)) / (b.y - a.y), y: length })],
+  ]
+  let out = poly
+  for (const [inside, cross] of edges) {
+    const input = out
+    out = []
+    for (let i = 0; i < input.length; i++) {
+      const a = input[i]
+      const b = input[(i + 1) % input.length]
+      const ina = inside(a) >= 0
+      const inb = inside(b) >= 0
+      if (ina) out.push(a)
+      if (ina !== inb) out.push(cross(a, b))
+    }
+    if (out.length === 0) break
+  }
+  return out.length >= 3 ? out : []
+}
+
 // The cells the packer keeps an obstacle's place with, its keep-clear
 // distance in: its own cells (polygonInsideRects, which cover it on the
 // safe side), each grown by the distance — they cover the grown obstacle.

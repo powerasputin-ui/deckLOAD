@@ -24,6 +24,8 @@ import { deckStabilityMissing, evaluateDeckTripStability } from './planFacts'
 import { buildPlanDrawing, type PlanDrawing } from './planDrawing'
 import { drawPlanOnPdf } from './planToPdf'
 import { appliedVessel } from './vesselLibrary'
+import { deckSurveyLine, deckSurveyState } from './deckSurvey'
+import { OBSTACLE_KIND_LABEL, obstaclePosition } from './obstacles'
 import { isPlatform, OBJECT_KIND_LABEL, objectKindOf, PLATFORM_STATUS_LABEL, platformStatusOf, staysOnDeck } from './objectKind'
 import type { SemiSubResult } from './semiSub'
 import type { JackUpResult } from './jackUp'
@@ -461,6 +463,17 @@ export interface PdfTripSheet {
   lashing: PdfLashing
 }
 
+// The deck's obstacles for the crew to check on board (spec 2026-12-02):
+// the deck with each obstacle numbered, the survey as it stands, a row per
+// obstacle with where it is and how big, and a line for who checked it.
+export interface PdfDeckSheet {
+  drawing: PlanDrawing
+  survey: string
+  surveyOk: boolean
+  head: string[]
+  rows: string[][]
+}
+
 export interface PlanPdfModel {
   // A platform's plan (spec 2026-11-06, 8): one sheet «План палубы», no
   // totals sheet, no lashing.
@@ -472,6 +485,8 @@ export interface PlanPdfModel {
   date: string
   trips: PdfTripSheet[]
   totals: { rows: string[][]; total: string[]; lashing: PdfLashing }
+  // When the deck has obstacles: the last sheet.
+  deckSheet?: PdfDeckSheet
 }
 
 export const CARGO_HEAD_FOR = (unit: string) => ['№', 'Груз', 'Кол-во, шт', `Вдоль×поперёк×выс., ${unit}`, 'Вес ед., т', 'Вес всего, т', 'Ярусов', 'Штабелей']
@@ -622,6 +637,31 @@ export function buildPlanPdf(input: PlanPdfInput): PlanPdfModel {
     }
   })
 
+  const obstacles = deck.restrictionZones ?? []
+  const surveyState = deckSurveyState(deck)
+  const deckSheet: PdfDeckSheet | undefined =
+    obstacles.length > 0
+      ? {
+          drawing: buildPlanDrawing({ deck, placed: [], numbers, frame: SCHEME_FRAME, obstacleNumbers: true }),
+          survey: `Ограничения палубы: ${deckSurveyLine(surveyState)}`,
+          surveyOk: surveyState.status === 'confirmed',
+          head: ['№', 'Препятствие', 'Тип', `От кормы, ${unit}`, `От левого борта, ${unit}`, `Вдоль×поперёк, ${unit}`, `Высота, ${unit}`, `Запас, ${unit}`],
+          rows: obstacles.map((z, i) => {
+            const at = obstaclePosition(z, deck)
+            return [
+              String(i + 1),
+              z.name,
+              z.kind ? OBSTACLE_KIND_LABEL[z.kind] : '—',
+              short(at.fromStern),
+              short(at.fromPort),
+              `${short(z.length)}×${short(z.width)}${z.shapeType === 'custom' ? ' (контур)' : ''}`,
+              z.height !== undefined ? short(z.height) : '—',
+              z.margin ? short(z.margin) : '—',
+            ]
+          }),
+        }
+      : undefined
+
   const totalUnits = sheets.reduce((n, s) => n + s.units, 0)
   const totalKg = sheets.reduce((n, s) => n + s.weightKg, 0)
   const totalStacks = sheets.reduce((n, s) => n + s.stacks, 0)
@@ -637,6 +677,7 @@ export function buildPlanPdf(input: PlanPdfInput): PlanPdfModel {
       total: ['Всего', String(totalUnits), tonnes(totalKg), String(totalStacks), ''],
       lashing: lashingOf(lashingPlacementsForPlan(input.mode, input.manualPlacements, trips, input.pinnedPlacementsByTrip)),
     },
+    deckSheet,
   }
 }
 
@@ -680,7 +721,7 @@ const STATUS_COLOR: Record<CheckStatus, string> = { ok: OK, warn: WARN, error: D
 
 // What each sheet is, for its header: a trip's first sheet, its
 // continuation, or the totals.
-type SheetKind = { trip: number; continued: boolean } | { totals: true }
+type SheetKind = { trip: number; continued: boolean } | { totals: true } | { deck: true }
 
 export async function exportPlanPdf(input: PlanPdfInput): Promise<void> {
   const model = buildPlanPdf(input)
@@ -878,12 +919,49 @@ export function layOutPlanPdf(pdf: jsPDF, model: PlanPdfModel, cargoHead: string
     drawLashing(model.totals.lashing, 'Крепление на всю операцию', true)
   }
 
+  // The deck's obstacles for the crew to check on board, and who did.
+  if (model.deckSheet) {
+    const ds = model.deckSheet
+    pdf.addPage()
+    current = { deck: true }
+    sheets.set(pdf.getNumberOfPages(), current)
+    drawPlanOnPdf(pdf, ds.drawing, FONT_FAMILY)
+    y = SCHEME_FRAME.y + SCHEME_FRAME.h + 6
+    lines([ds.survey], 9, ds.surveyOk ? OK : INK, true)
+    lines(['Сверьте каждое препятствие с палубой: место, размеры, высоту. Расхождения отметьте на схеме и в таблице.'], 8, INK_2)
+    y += 2
+    autoTable(pdf, {
+      ...tableStyles,
+      startY: y,
+      head: [ds.head],
+      body: ds.rows,
+      columnStyles: Object.fromEntries([0, 3, 4, 5, 6, 7].map((i) => [i, { halign: 'right' as const }])),
+    })
+    claimSheets()
+    y = lastTableEnd() + 12
+    makeRoom(SIGNATURES_HEIGHT)
+    y += 18
+    pdf.setFont(FONT_FAMILY, 'normal')
+    pdf.setFontSize(9)
+    pdf.setTextColor(INK)
+    const third = CONTENT_W / 3
+    ;['Сверил на борту', 'Должность', 'Дата'].forEach((label, k) => {
+      const x = MARGIN + k * third
+      pdf.text(label, x, y)
+      pdf.setDrawColor(INK)
+      pdf.setLineWidth(0.5)
+      pdf.line(x + pdf.getTextWidth(label) + 6, y + 1, x + third - 24, y + 1)
+    })
+    y += 12
+  }
+
   // Headers and footers, now that the sheets are counted.
   const total = pdf.getNumberOfPages()
   for (let n = 1; n <= total; n++) {
     pdf.setPage(n)
     const kind = sheets.get(n) ?? { totals: true }
-    const right = 'totals' in kind ? 'Итого по операции' : `${model.trips[kind.trip].title}${kind.continued ? ' (продолжение)' : ''}`
+    const right =
+      'deck' in kind ? 'Ограничения палубы' : 'totals' in kind ? 'Итого по операции' : `${model.trips[kind.trip].title}${kind.continued ? ' (продолжение)' : ''}`
     pdf.setFont(FONT_FAMILY, 'bold')
     pdf.setFontSize(11)
     pdf.setTextColor(INK)

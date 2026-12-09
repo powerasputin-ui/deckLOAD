@@ -64,6 +64,9 @@ test('an obstacle typed in by kind, its keep-clear distance on the deck, the dec
   await expect(survey.getByRole('status')).toHaveText(/^Сверены по чертежу, Иванов, ст\. пом\., \d{2}\.\d{2}\.\d{4}$/)
   await openSection(page, 'Проверки')
   await expect(check).toHaveAttribute('data-check-status', 'ok')
+  // The PDF gets a sheet of the obstacles for the crew to check on board.
+  await openSection(page, 'Отчёт')
+  await expect(page.getByRole('list', { name: 'Листы PDF' })).toContainText('Ограничения палубы — для сверки на борту')
 
   // The crane is a metre higher than checked: the check no longer holds.
   await openSection(page, 'Судно')

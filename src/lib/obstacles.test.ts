@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  clipToDeckRect,
   packDeck,
   packingResultFromManual,
   polygonsOverlap,
@@ -83,6 +84,19 @@ describe('the keep-clear distance around an obstacle', () => {
     const slabs = restrictionZoneSlabs(crane, 20, 20)
     expect(Math.min(...slabs.map((r) => r.x))).toBeCloseTo(3.5, 9)
     expect(Math.max(...slabs.map((r) => r.x + r.width))).toBeCloseTo(6.5, 9)
+  })
+})
+
+describe('the keep-clear area as drawn', () => {
+  it('is cut to the deck: past its edge there is no cargo to keep off', () => {
+    // A square reaching 0.5 past the deck's left and bottom edges.
+    const cut = clipToDeckRect(square(-0.5, -0.5, 2), 10, 20)
+    const xs = cut.map((p) => p.x)
+    const ys = cut.map((p) => p.y)
+    expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]).toEqual([0, 1.5, 0, 1.5])
+    // Wholly on the deck: as it was. Wholly off it: nothing.
+    expect(clipToDeckRect(square(2, 2, 1), 10, 20)).toHaveLength(4)
+    expect(clipToDeckRect(square(-3, 2, 1), 10, 20)).toEqual([])
   })
 })
 
